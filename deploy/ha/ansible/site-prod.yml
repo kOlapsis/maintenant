@@ -1,0 +1,40 @@
+---
+# The reference production. Same roles as site-lab.yml; the bench-only plays
+# (state trace, witness container, probes) are left out (FR-052).
+
+- name: Serve the arbitrator and the relay
+  hosts: arbitrator
+  roles:
+    - opensvc_arbitrator
+    - opensvc_relay
+
+- name: Form the cluster
+  hosts: opensvc_cluster
+  roles:
+    - opensvc
+    - opensvc_relay
+    - opensvc_arbitrator
+    - fencing
+    - cluster_alert
+
+# The arbitrator carries the third, diskless DRBD vote.
+- name: Replicate the volume
+  hosts: opensvc_cluster:arbitrator
+  roles:
+    - role: drbd
+      when: ha_mode | default('ip-only') == 'sqlite/drbd'
+
+# One play: the service template reads the defaults of the product roles.
+- name: Install the product and declare the service
+  hosts: opensvc_cluster
+  roles:
+    - maintenant
+    - maintenant_check
+    - role: postgres_ha
+      when: ha_mode | default('ip-only') == 'postgres/streaming'
+    - opensvc_service
+
+- name: Enroll an agent on each cluster node
+  hosts: opensvc_cluster
+  roles:
+    - maintenant_agent

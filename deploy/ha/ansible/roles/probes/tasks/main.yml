@@ -62,6 +62,7 @@
     src: lab-probes.env.j2
     dest: "{{ probes_env_file }}"
     mode: "0644"
+  notify: Restart the probes
 
 - name: Install the probe units
   ansible.builtin.template:

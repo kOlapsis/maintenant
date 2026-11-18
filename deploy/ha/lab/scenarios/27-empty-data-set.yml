@@ -9,6 +9,8 @@ slug: empty-data-set
 name: The service refuses a missing or empty data set
 source: FR-036
 repetitions: 1
+# Below Pro the binary ignores MAINTENANT_REQUIRE_EXISTING_DATA: run-all skips the scenario.
+requires: pro
 injection:
   'on': active
   command: |
@@ -16,7 +18,12 @@ injection:
     om "$LAB_SERVICE" freeze
     om "$LAB_SERVICE" instance stop --rid app#0
     case "$LAB_MODE" in
-    sqlite/drbd) om "$LAB_SERVICE" instance stop --rid fs#0 ;;
+    sqlite/drbd)
+      # The bare mount point gets the licence cache the server would write there; the bench licence has no server.
+      cp -p "$LAB_STATE_DIR/.maintenant-license" /run/lab-27-licence
+      om "$LAB_SERVICE" instance stop --rid fs#0
+      mv /run/lab-27-licence "$LAB_STATE_DIR/.maintenant-license"
+      ;;
     postgres/streaming)
       runuser -u postgres -- psql -X -q -d postgres -c 'ALTER DATABASE maintenant RENAME TO maintenant_lab_hidden'
       runuser -u postgres -- psql -X -q -d postgres -c 'CREATE DATABASE maintenant OWNER maintenant'

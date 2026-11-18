@@ -62,8 +62,8 @@ trace() {
 			p = $0
 			sub(/^[^ ]+ [^ ]+ [^ ]+ +/, "", p)
 			sub(/ \(deleted\)$/, "", p)
-			# A file gone before fatrace named it; its creation and deletion name its directory.
-			if (p != "(deleted)") print p
+			# A file gone before fatrace named it reads (deleted) or /; its creation and deletion name its directory.
+			if (p != "(deleted)" && !(p == "/" && $3 !~ /[+D<>]/)) print p
 		}
 	' | sort -u
 }

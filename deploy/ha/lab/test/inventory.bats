@@ -107,3 +107,16 @@ site-b active j1 b1"
 	[ "$(jq -c '.outside_volume' <<<"$output")" = '["site-b:/var/tmp/lab-parasite"]' ]
 	[ "$(jq -c '.reasons' <<<"$output")" = '["the trace did not run on site-b at the start"]' ]
 }
+
+@test "a write on a file gone before fatrace named it is dropped, a change of the root directory is kept" {
+	mkdir "$BATS_TEST_TMPDIR/trace"
+	cat >"$BATS_TEST_TMPDIR/trace/1-0.log" <<-'EOF2'
+	1794954000.000001 maintenant(10): CW  /
+	1794954000.000002 maintenant(10): D   /var/lib/maintenant
+	1794954000.000003 maintenant(10): +   /
+	EOF2
+	run sh "$INVENTORY" trace "$BATS_TEST_TMPDIR/trace" 1794954000 1794954001
+	[ "$status" -eq 0 ]
+	[ "$output" = "/
+/var/lib/maintenant" ]
+}

@@ -13,17 +13,30 @@
     fail_msg: "sqlite/drbd needs maintenant_sqlite_synchronous FULL, got {{ maintenant_sqlite_synchronous }}"
   when: ha_mode | default('ip-only') == 'sqlite/drbd'
 
-- name: Refuse a deployment without a Pro licence key
+- name: Refuse an unknown source for the binary
   ansible.builtin.assert:
-    that: maintenant_license_key | length > 0
-    fail_msg: High availability needs the Pro edition; set MAINTENANT_LICENSE_KEY or maintenant_license_key.
+    that: maintenant_binary_source in ['release', 'build']
+    fail_msg: "maintenant_binary_source must be release or build, got {{ maintenant_binary_source }}"
 
-- name: Refuse a build that could not verify the licence
+# The bench licence is signed by a key only a binary built on the bench trusts.
+- name: Refuse the bench licence on a release binary
   ansible.builtin.assert:
-    that: lookup('ansible.builtin.env', 'LICENSE_PUBLIC_KEY') | length > 0
-    fail_msg: >-
-      LICENSE_PUBLIC_KEY is empty: the binary would run as Community and ignore the
-      licence key. Export it first: export LICENSE_PUBLIC_KEY=$(gh variable get LICENSE_PUBLIC_KEY)
+    that: maintenant_binary_source == 'build' or not maintenant_bench_licence | bool
+    fail_msg: maintenant_bench_licence needs maintenant_binary_source build.
+
+- name: Warn that the service will run as Community
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ 'LICENSE_PUBLIC_KEY' if maintenant_missing_public_key else 'MAINTENANT_LICENSE_KEY' }}
+      is empty, so the service runs as Community: it ignores the high availability options
+      (synchronous=FULL, the state root and data set guards) and refuses to start in server
+      mode. Export {{ 'both' if maintenant_binary_source == 'build' else 'MAINTENANT_LICENSE_KEY' }} for Pro.
+  vars:
+    maintenant_missing_public_key: "{{ maintenant_binary_source == 'build' and lookup('ansible.builtin.env', 'LICENSE_PUBLIC_KEY') | length == 0 }}"
+  when:
+    - not maintenant_bench_licence | bool
+    - maintenant_missing_public_key | bool or maintenant_license_key | length == 0
+  run_once: true
 
 - name: Refuse a mode the highly available deployment does not run
   ansible.builtin.assert:
@@ -47,90 +60,13 @@
 - name: Refuse nodes whose clocks have drifted apart
   ansible.builtin.include_tasks: clock.yml
 
-- name: Build the embedded web interface
-  ansible.builtin.command:
-    argv: [make, frontend]
-    chdir: "{{ maintenant_source_dir }}"
-  delegate_to: localhost
-  run_once: true
-  become: false
-  changed_when: true
+- name: Build the product binary from the source
+  ansible.builtin.include_tasks: build.yml
+  when: maintenant_binary_source == 'build'
 
-- name: Read the source revision
-  ansible.builtin.command:
-    argv: [git, describe, --tags, --always, --dirty]
-    chdir: "{{ maintenant_source_dir }}"
-  register: maintenant_revision
-  delegate_to: localhost
-  run_once: true
-  become: false
-  changed_when: false
-
-- name: Create the build directory
-  ansible.builtin.file:
-    path: "{{ maintenant_build_dir }}/gocache"
-    state: directory
-    mode: "0755"
-  delegate_to: localhost
-  run_once: true
-  become: false
-
-# The nodes do not run the controller's libc: the binary is linked statically,
-# exactly as the release builds it.
-- name: Build the product binary
-  ansible.builtin.command:
-    argv:
-      - docker
-      - run
-      - --rm
-      - -v
-      - "{{ maintenant_source_dir | realpath }}:/src"
-      - -w
-      - /src
-      - -v
-      - "{{ maintenant_build_dir }}:/out"
-      - -e
-      - CGO_ENABLED=1
-      - -e
-      - GOFLAGS=-trimpath
-      - -e
-      - GOCACHE=/out/gocache/build
-      - -e
-      - GOMODCACHE=/out/gocache/mod
-      - -e
-      - "VERSION={{ maintenant_revision.stdout }}"
-      - -e
-      - LICENSE_PUBLIC_KEY
-      - -e
-      - "HOST_UID={{ lookup('ansible.builtin.pipe', 'id -u') }}"
-      - -e
-      - "HOST_GID={{ lookup('ansible.builtin.pipe', 'id -g') }}"
-      - "{{ maintenant_build_image }}"
-      - sh
-      - -euc
-      - |
-        apk add --no-cache gcc musl-dev
-        go build \
-          -tags "netgo osusergo sqlite_omit_load_extension" \
-          -ldflags "-s -w -linkmode external -extldflags -static -X main.version=${VERSION} -X main.publicKeyB64=${LICENSE_PUBLIC_KEY:-}" \
-          -o /out/maintenant ./cmd/maintenant
-        chown -R "${HOST_UID}:${HOST_GID}" /out/maintenant /out/gocache
-  environment:
-    LICENSE_PUBLIC_KEY: "{{ lookup('ansible.builtin.env', 'LICENSE_PUBLIC_KEY') }}"
-  delegate_to: localhost
-  run_once: true
-  become: false
-  changed_when: true
-
-- name: Read how the binary is linked
-  ansible.builtin.command:
-    argv: [file, "{{ maintenant_build_dir }}/maintenant"]
-  register: maintenant_link
-  delegate_to: localhost
-  run_once: true
-  become: false
-  changed_when: false
-  failed_when: "'statically linked' not in maintenant_link.stdout"
+- name: Download the product binary of the release
+  ansible.builtin.include_tasks: release.yml
+  when: maintenant_binary_source == 'release'
 
 - name: Create the product account
   ansible.builtin.user:
@@ -153,7 +89,7 @@
       {{ maintenant_user }} is in the docker group of {{ inventory_hostname }}: the service would
       report the containers of whichever node runs it. Remove it from the group.
 
-- name: Install the product binary
+- name: Install the product binary, {{ maintenant_installed_version }}
   ansible.builtin.copy:
     src: "{{ maintenant_build_dir }}/maintenant"
     dest: "{{ maintenant_bin }}"
@@ -207,6 +143,10 @@
     maintenant_require_existing_data: "{{ 'MAINTENANT_REQUIRE_EXISTING_DATA=1' in maintenant_live_environment.stdout | default('') | split }}"
   when: ha_mode | default('ip-only') in maintenant_shared_data_modes
   run_once: true
+
+- name: Install the bench licence
+  ansible.builtin.include_tasks: licence.yml
+  when: maintenant_bench_licence | bool
 
 - name: Write the settings
   ansible.builtin.template:

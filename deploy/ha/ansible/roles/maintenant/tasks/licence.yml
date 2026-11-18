@@ -1,0 +1,96 @@
+---
+# In sqlite/drbd the state root is the volume, mounted on the active node only; elsewhere each node has its own.
+# Before the service exists nothing mounts it, and the product refuses server mode without the licence.
+- name: Mount the new volume to put the licence on it before the first start
+  ansible.builtin.shell: |
+    set -eu
+    drbdadm primary {{ drbd_resource }}
+    mount {{ drbd_device }} {{ maintenant_state_dir | quote }}
+  register: maintenant_volume_borrowed
+  changed_when: true
+  when:
+    - ha_mode | default('ip-only') == 'sqlite/drbd'
+    - maintenant_live_environment.rc != 0
+    - inventory_hostname == ansible_play_hosts | first
+
+- name: Read whether the volume is mounted on the state root
+  ansible.builtin.command:
+    argv: [mountpoint, -q, "{{ maintenant_state_dir }}"]
+  register: maintenant_state_mounted
+  changed_when: false
+  failed_when: false
+  when: ha_mode | default('ip-only') == 'sqlite/drbd'
+
+- name: Keep whether the state root lives on this node
+  ansible.builtin.set_fact:
+    maintenant_state_here: "{{ ha_mode | default('ip-only') != 'sqlite/drbd' or maintenant_state_mounted.rc == 0 }}"
+
+- name: Read the bench licence each node holds
+  ansible.builtin.slurp:
+    src: "{{ maintenant_state_dir }}/.maintenant-license"
+  register: maintenant_licence_held
+  failed_when: false
+  when: maintenant_state_here | bool
+
+- name: Create the directory the bench licence is kept in
+  ansible.builtin.file:
+    path: "{{ maintenant_build_dir }}/licence"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+# The licence the service already runs with is kept: signing again would change its dates.
+- name: Keep the bench licence a node already holds
+  ansible.builtin.copy:
+    content: "{{ (held | first).content | b64decode }}"
+    dest: "{{ maintenant_build_dir }}/licence/.maintenant-license"
+    mode: "0600"
+  vars:
+    held: "{{ ansible_play_hosts | map('extract', hostvars, 'maintenant_licence_held') | selectattr('content', 'defined') | list }}"
+  register: maintenant_licence_kept
+  when: held | length > 0
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+- name: Sign a bench licence
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    cd "{{ maintenant_build_dir }}/licence"
+    payload=$(jq -cn --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg until "$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)" \
+      '{status: "active", edition: "pro", plan: "pro", expires_at: $until, verified_at: $now, message: "bench licence"}')
+    printf '%s' "$payload" >payload
+    signature=$(openssl pkeyutl -sign -rawin -inkey {{ maintenant_bench_licence_key | quote }} -in payload | base64 | tr -d '\n')
+    rm -f payload
+    jq -cn --arg p "$payload" --arg s "$signature" '{payload: $p, signature: $s}' >.maintenant-license
+  when: maintenant_licence_kept is skipped
+  delegate_to: localhost
+  run_once: true
+  become: false
+  changed_when: true
+
+- name: Install the bench licence
+  ansible.builtin.copy:
+    src: "{{ maintenant_build_dir }}/licence/.maintenant-license"
+    dest: "{{ maintenant_state_dir }}/.maintenant-license"
+    owner: "{{ maintenant_user }}"
+    group: "{{ maintenant_user }}"
+    mode: "0600"
+  register: maintenant_bench_licence_cache
+  when: maintenant_state_here | bool
+
+- name: Hand the volume back to the service
+  ansible.builtin.shell: |
+    set -eu
+    # The file trace of the bench pins the mount: a lazy unmount makes it let go, then the demotion goes through.
+    umount --lazy {{ maintenant_state_dir | quote }}
+    for try in $(seq 30); do
+      drbdadm secondary {{ drbd_resource }} 2>/dev/null && exit 0
+      sleep 1
+    done
+    drbdadm secondary {{ drbd_resource }}
+  changed_when: true
+  when: maintenant_volume_borrowed is changed

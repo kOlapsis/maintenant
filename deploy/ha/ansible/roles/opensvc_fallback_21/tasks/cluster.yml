@@ -1,0 +1,72 @@
+---
+- name: Resolve every node, this one included, to its interconnect address
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^\S+\s+(\S+\s+)*{{ hostvars[item].ansible_facts.hostname }}(\s|$)'
+    line: "{{ hostvars[item].ansible_host }} {{ hostvars[item].ansible_facts.hostname }}"
+  loop: "{{ groups['opensvc_cluster'] }}"
+
+- name: Read the cluster settings of the forming node
+  ansible.builtin.command:
+    argv: [om, cluster, get, --kw, "{{ item.key }}"]
+  register: opensvc_fallback_21_cluster_current
+  changed_when: false
+  failed_when: false
+  loop: "{{ opensvc_fallback_21_cluster_settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  delegate_to: "{{ opensvc_fallback_21_former }}"
+  run_once: true
+
+- name: Name the cluster and give it its direct heartbeat, on the node the others join
+  ansible.builtin.command:
+    argv: "{{ ['om', 'cluster', 'set'] + opensvc_fallback_21_cluster_settings.items() | map('join', '=') | map('regex_replace', '^', '--kw=') | list }}"
+  when: >-
+    opensvc_fallback_21_cluster_current.results | map(attribute='stdout') | map('trim') | list
+    != opensvc_fallback_21_cluster_settings.values() | map('string') | list
+  changed_when: true
+  delegate_to: "{{ opensvc_fallback_21_former }}"
+  run_once: true
+
+- name: Read the cluster members this node knows
+  ansible.builtin.command:
+    argv: [om, cluster, get, --kw, cluster.nodes]
+  register: opensvc_fallback_21_members
+  changed_when: false
+
+- name: Read the secret of the cluster
+  ansible.builtin.command:
+    argv: [om, cluster, get, --kw, cluster.secret]
+  register: opensvc_fallback_21_secret
+  changed_when: false
+  delegate_to: "{{ opensvc_fallback_21_former }}"
+  run_once: true
+  no_log: true
+
+- name: Join the node the others join
+  ansible.builtin.command:
+    argv:
+      - om
+      - daemon
+      - join
+      - --secret
+      - "{{ opensvc_fallback_21_secret.stdout | trim }}"
+      - --node
+      - "{{ hostvars[opensvc_fallback_21_former].ansible_facts.hostname }}"
+  when:
+    - inventory_hostname != opensvc_fallback_21_former
+    - opensvc_fallback_21_former not in opensvc_fallback_21_members.stdout.split()
+  throttle: 1
+  changed_when: true
+  no_log: true
+
+- name: Wait for every node to see the whole cluster
+  ansible.builtin.command:
+    argv: [om, cluster, get, --kw, cluster.nodes]
+  register: opensvc_fallback_21_members_after
+  changed_when: false
+  retries: 12
+  delay: 5
+  until: >-
+    groups['opensvc_cluster']
+    | reject('in', opensvc_fallback_21_members_after.stdout.split()) | list | length == 0

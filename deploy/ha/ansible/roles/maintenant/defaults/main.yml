@@ -5,6 +5,13 @@ maintenant_env_file: /etc/maintenant.env
 maintenant_source_dir: "{{ playbook_dir }}/../../.."
 maintenant_build_dir: "{{ lookup('env', 'HOME') }}/.cache/maintenant-lab/maintenant-build"
 maintenant_build_image: golang:1.26-alpine
+# release: the official binary, the only one that verifies a Pro licence. build: compiled from the source.
+maintenant_binary_source: release
+maintenant_release_repo: kOlapsis/maintenant
+maintenant_release_tag: latest  # or a tag such as v1.11.0, to go back to it
+maintenant_release_skip_cosign: false  # the sha256 check stays either way
+maintenant_release_arch_names: {x86_64: amd64, aarch64: arm64}
+maintenant_version: ""  # build only; empty: git describe of the source
 
 # Everything mutable lives under one root, and that root is what the service
 # moves between the nodes. Nothing of the deployment's identity is allowed to
@@ -40,7 +47,10 @@ maintenant_shared_data_modes: [postgres/streaming, sqlite/drbd]
 maintenant_clock_drift_max_seconds: 30
 
 maintenant_mode: embedded
-maintenant_license_key: "{{ lookup('ansible.builtin.env', 'MAINTENANT_LICENSE_KEY') }}"
+# The bench signs its own licence when it has no public key to build with; never on in production.
+maintenant_bench_licence: false
+maintenant_bench_licence_key: "{{ lookup('env', 'HOME') }}/.local/share/maintenant-lab/licence_ed25519.pem"
+maintenant_license_key: "{{ 'bench' if maintenant_bench_licence | bool else lookup('ansible.builtin.env', 'MAINTENANT_LICENSE_KEY') }}"
 
 maintenant_base_settings:
   MAINTENANT_MODE: "{{ maintenant_mode }}"

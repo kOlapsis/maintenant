@@ -17,3 +17,9 @@ fencing_libvirt_uri: "{{ ha_fencing_libvirt_uri | default('qemu:///system') }}"
 fencing_domain_prefix: "{{ ha_fencing_domain_prefix | default('mnt-lab-') }}"
 fencing_key: /etc/opensvc/fencing_ed25519
 fencing_key_dir: "{{ lookup('env', 'HOME') }}/.local/share/maintenant-lab"
+
+# How the callout is declared: om3 here, the 2.1 forms in opensvc_fallback_21.
+fencing_stonith_keyword: command
+fencing_om_get: om node config get --kw
+fencing_om_set_cmd: om node config update
+fencing_om_set_opt: --set

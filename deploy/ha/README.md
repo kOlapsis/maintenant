@@ -4,7 +4,8 @@ This directory holds everything needed to build a two-node highly available Main
 deployment, and to prove it works: the Ansible roles, the OpenSVC service templates, the local test bench and the versioned run reports.
 
 The same roles deploy the bench and the reference production. `site-lab.yml` and
-`site-prod.yml` differ only by their inventory and by the fencing variable, nothing else.
+`site-prod.yml` play them against their own inventory and fencing variable; `site-prod.yml`
+leaves out the three bench-only plays (state trace, witness container, probes).
 No throwaway script is ever required to deploy.
 
 ## Layout
@@ -17,11 +18,12 @@ No throwaway script is ever required to deploy.
 | `ansible/roles/opensvc_relay/`      | the om3 relay on the third machine, and the relay heartbeat the nodes send through it                                               |
 | `ansible/roles/fencing/`            | the callout a survivor runs to shoot its unreachable peer                                                                           |
 | `ansible/roles/cluster_alert/`      | the om3 node hooks and the timer that alert the operator when a node loses or gets back the arbitrator, a heartbeat or its peer    |
-| `ansible/roles/maintenant/`         | the static binary, the state root, the settings and, in server mode, the gRPC pair, one table for both the env file and the service |
+| `ansible/roles/maintenant/`         | the binary (built on the bench, the release in production), the state root, the settings and, in server mode, the gRPC pair, one table for both the env file and the service |
 | `ansible/roles/maintenant_check/`   | the application test the service runs: 0 alive, 1 degraded, 2 dead                                                                  |
 | `ansible/roles/postgres_ha/`        | `postgres/streaming`: PostgreSQL primary and synchronous standby, promotion, anti-return lock, rebuild of the former primary        |
 | `ansible/roles/drbd/`               | `sqlite/drbd`: DRBD 9 from the LINBIT packages, protocol C, flushes on, a split brain that disconnects and never discards a side, a diskless quorum vote on the arbitrator that freezes the writes of an isolated node |
 | `ansible/roles/opensvc_service/`    | renders the mode's template, declares the service and waits for it to be up on one node                                             |
+| `ansible/roles/opensvc_fallback_21/` | the fallback to OpenSVC 2.1, played by `ansible/fallback-21.yml`: om3 removed, then the cluster, its arbitrator, relay, fencing and service reinstalled on 2.1 |
 | `ansible/roles/maintenant_agent/`   | an ordinary agent as a systemd unit on each node and on the measurement machine, enrolled with a one-time token                      |
 | `ansible/roles/lab_witness/`        | Docker and the witness container whose resource history counts the samples a failover lost                                           |
 | `ansible/roles/probes/`             | the three probes, built, shipped and kept running on the measurement machine                                                        |
@@ -41,7 +43,7 @@ No throwaway script is ever required to deploy.
 - Requirements: [`specs/030-ha-opensvc/spec.md`](../../specs/030-ha-opensvc/spec.md)
 - Contracts: [`specs/030-ha-opensvc/contracts/`](../../specs/030-ha-opensvc/contracts/):
   the `lab` CLI, the run report format, the OpenSVC service, the binary settings
-- Operator guide: `docs/guides/high-availability.md` (to be written, FR-054)
+- Operator guide: [`docs/guides/high-availability.md`](../../docs/guides/high-availability.md)
 
 ## Driving the bench
 
@@ -76,6 +78,12 @@ It creates the two image directories (`/var/lib/libvirt/images/mnt-lab` and `mnt
 
 Modes are `ip-only` (the default: service address failover, no replicated backend),
 `postgres/streaming`, `sqlite/drbd` and `postgres/drbd`.
+
+`maintenant_binary_source` decides where the binary comes from. The lab inventory sets `build`: the `maintenant` role builds a static binary from the checkout with Docker on the control machine (`make frontend`, then `go build` inside `golang:1.26-alpine`), so the bench tests the source it runs from. Production keeps the default, `release`: the role reads the latest release of `kOlapsis/maintenant` on GitHub (or the tag in `maintenant_release_tag`, for a rollback), verifies with cosign 3 that its `SHA256SUMS` was signed by the release workflow (`maintenant_release_skip_cosign` turns that off, never the sha256 check), downloads `maintenant-<tag>-linux-<amd64|arm64>` for the architecture of the nodes, refusing nodes that differ, and checks it against `SHA256SUMS`. Only the official release carries the public key a Pro licence from license.maintenant.dev verifies against: a binary built elsewhere runs as Community. Either way the binary lands in `<maintenant_build_dir>/maintenant`, which the `maintenant` and `maintenant_agent` roles copy to the machines. A run that finds the same release restarts neither the product nor the agents; on the bench every build differs (the service worker of the interface is not reproducible), so every run restarts both once.
+
+The bench needs no Pro licence. With `LICENSE_PUBLIC_KEY` and `MAINTENANT_LICENSE_KEY` exported, the binary is built with that public key and runs on that licence. Without `LICENSE_PUBLIC_KEY`, `lab up` creates once an ed25519 key pair of the bench, `~/.local/share/maintenant-lab/licence_ed25519.pem` (next to the fencing key, never regenerated), and the lab inventory turns on `maintenant_bench_licence`. The roles then compile the bench public key and an unreachable licence server (`127.0.0.1:9`) into the binary, sign on the control machine with `openssl` a Pro licence valid 30 days, and put it in the state root as `.maintenant-license` with `MAINTENANT_LICENSE_KEY=bench`. The binary loads it as its cache, fails to reach the server, and keeps the cached edition, which it neither rewrites nor deletes until it expires. In `postgres/streaming` and `ip-only` every node gets a copy in its own state root; in `sqlite/drbd` the copy lives on the volume, so it moves with the service; on a first deployment, before the service exists, the roles promote and mount the new volume on the first node just long enough to put it there, since the product refuses server mode without it. A licence a node already holds is kept as it is when the roles run again: signing again would change its dates. After 30 days the cache expires: `lab down` and `lab up` sign a new one. `site-prod.yml` and the production inventory never turn this on.
+
+`run.json` records the edition the service runs (`versions.edition`). Below Pro, the checks that depend on Pro are skipped, not failed: scenario 27, which declares `requires: pro`, is reported `skipped` (the binary ignores `MAINTENANT_REQUIRE_EXISTING_DATA`), and in `sqlite/drbd` the writes are still measured and reported but their verdict reads `skipped (Pro licence)`, since the binary ignores `MAINTENANT_SQLITE_SYNCHRONOUS=FULL`. A Community binary cannot run the bench at all: it refuses `--mode=server` ("server mode requires the personal edition"), so below Pro means Personal here.
 
 ## The frozen release
 
@@ -240,7 +248,7 @@ A power cycle is still a power off first. `ha_fencing_command` must exit 0 only 
 
 ```yaml
 ha_fencing_command: >-
-  ipmi() { ipmitool -H "$ha_fencing_target-bmc" -U "$IPMI_USER" -P "$IPMI_PASSWORD" "$@"; };
+  ipmi() { ipmitool -H "$ha_fencing_target-bmc" -I lanplus -U fence -f /etc/opensvc/fencing_ipmi.pass "$@"; };
   ipmi chassis power off || exit 1;
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     ipmi chassis power status | grep -q 'is off' && { ipmi chassis power on || :; exit 0; };
@@ -416,6 +424,38 @@ Nothing tied to one node runs inside the service (FR-038): every node, the measu
 The product's API always lists one more host, `Local`, with an empty agent id: a live reading of the CPU, memory and disk of the machine that runs the server. It is not stored and has no identity to regenerate, but it is a different machine after each failover, and the binary offers no setting to leave it out. The hosts to trust are the agents: site-a, site-b and probe on the bench.
 
 Checked on 2026-11-18 in `postgres/streaming`: the running service carries neither setting, the `maintenant` account is in no other group, the state root holds `.maintenant-license`, `shm` and `tmp` and no `embedded-agent`, and `/api/v1/agents` lists site-a, site-b and probe. Of the tables keyed by agent, only `heartbeats` holds a row under the local sentinel: `lab-writes`, the heartbeat the writes probe pings, which the API creates and which belongs to the deployment, not to a node.
+
+## Falling back to OpenSVC 2.1
+
+When om3 has to be given up (the criteria are in [`plan.md`](../../specs/030-ha-opensvc/plan.md), "Critères de repli vers 2.1"), `ansible/fallback-21.yml` reinstalls the cluster on OpenSVC 2.1. A cluster that mixes 2.1 and om3 does not work, so this is a full reinstall of both nodes and of the third machine, never a move node by node. The product, PostgreSQL, DRBD and their data are left as they are.
+
+```sh
+cd deploy/ha/ansible
+ansible-playbook -i inventories/lab/hosts.yml fallback-21.yml -e ha_mode=postgres/streaming
+```
+
+In production, use `inventories/prod/hosts.yml` and the mode deployed. The role `opensvc_fallback_21` does this, on every machine unless stated:
+
+1. Removes om3. It stops the service through om3 (`om maintenant stop --wait`, on the forming node), stops `maintenant-cluster-alert.timer` and `opensvc-arbitrator`, purges `opensvc-server`, `opensvc-client` and `opensvc-webapp`, and deletes the om3 apt repository, its key and its pin, `/etc/opensvc`, `/var/lib/opensvc`, `/var/log/opensvc` and `/var/tmp/opensvc`. om3 mounts a tmpfs on `/var/lib/opensvc/certs`; it is unmounted lazily first. 2.1 uses the same paths, so they are only deleted while the 2.1 package is absent, and a second run leaves 2.1 alone.
+2. Installs the `opensvc` package of 2.1, pinned in `versions.yml` by version and sha256. 2.1 has no apt suite: the package is a plain architecture-independent `.deb` on repo.opensvc.com, held with dpkg once installed. The unit is `opensvc-agent`. On the third machine the agent stays a single-node cluster.
+3. On the cluster nodes, names the cluster and declares the unicast heartbeat `hb#1` on the forming node, then joins the other node to it with `om daemon join --secret <cluster.secret> --node <forming node>`. 2.1 offers no other way to pass the secret: it is on the joining node's command line while the command runs.
+4. Sets `cluster.quorum=true`, the arbitrator `arbitrator#1` and the relay heartbeat `hb#2`, both on the 2.1 agent of the third machine and authenticated by that agent's `cluster.secret`, and `node.split_action=reboot` on each node. When these settings change, it restarts the agent of the other node once they have reached it: 2.1 does not reload a cluster configuration copied from a peer whose date is older than its own last reload, and the node would go on without the arbitrator and the relay. It then waits until each node reports the arbitrator up and hears its peer through the relay.
+5. Plays the `fencing` role with the 2.1 forms: the keyword is `stonith#<node>.cmd` instead of `stonith#<node>.command`, read and written with `om node get` and `om node set`. The callout and its check are the same.
+6. Renders the mode's template, creates the service with `om maintenant create --config`, fails unless `om maintenant validate config` passes, starts it with `om maintenant start --wait`, then waits until it is up on exactly one node and `/api/v1/health` answers on the service address. The `app#0` environment comes from `/etc/maintenant.env` on the nodes: the fallback needs no licence key and no build on the controller, and a deployment that required its data set keeps requiring it. Rendering again later replaces the configuration but restarts nothing.
+
+The service templates are written for both generations. The address uses `ipname` and `ipdev@<node>`, which om3 accepts as aliases of `name` and `dev`, and every other keyword they use exists under the same name in both. On 2.1-2076, `om <path> validate config` accepts the three templates as they are, with no warning.
+
+Measured on the bench on 2026-11-18 in `postgres/streaming`: `om maintenant switch` from site-a to site-b left `/api/v1/health` unanswered for 8.1 s and returned after 13.5 s; site-b was promoted, site-a rewound and back as the synchronous standby. The switch back took 8.6 s and 13.4 s. In `ip-only`, 7.3 s and 10.4 s.
+
+What the 2.1 deployment does not carry over:
+
+- **The selective vote.** A 2.1 arbitrator has to be a 2.1 agent, and any node that reaches it gets the vote. An inter-site partition with the relay down therefore gives quorum to both nodes, as in setup 2 of the table above. In `sqlite/drbd` the `Outdated` refusal of `maintenant-fence` still keeps the passive node from shooting the only copy; in `postgres/streaming` and `ip-only` nothing does.
+- **The cluster alerts.** The hooks and the script read om3's events and JSON. The role stops the timer, and nothing tells the operator that the arbitrator, a heartbeat or a peer is gone.
+- **The relay's TLS and its user.** The relay and the arbitrator are reached on the third machine's 2.1 listener, port 1214, with messages encrypted by its secret. The relay heartbeat keeps 2.1's interval and timeout (5 s and 15 s) instead of the 3 s interval of the om3 deployment.
+- **The bench tooling.** `lab status`, `run-all` and the scenarios read om3's commands and JSON: on 2.1 the bench reads `degraded`, and the full replay a fallback calls for needs them ported first.
+- The service status reads `warn` on 2.1 because of its implicit `sync#i0`, which copies the configuration with rsync over SSH between the nodes, something this deployment does not set up. The daemon replicates the configuration without it.
+
+No role goes back from 2.1 to om3. On the bench, `lab down` then `lab up` rebuilds everything. Elsewhere, release the hold on the `opensvc` package, purge it, delete `/etc/opensvc` and `/var/lib/opensvc` before playing `site-prod.yml`.
 
 ## Vocabulary
 

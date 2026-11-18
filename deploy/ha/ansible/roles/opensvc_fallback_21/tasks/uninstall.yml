@@ -1,0 +1,63 @@
+---
+- name: Read the installed packages
+  ansible.builtin.package_facts:
+
+- name: Stop the service while om3 still runs it
+  ansible.builtin.command:
+    argv: [om, "{{ opensvc_fallback_21_service }}", stop, --wait]
+  changed_when: true
+  when:
+    - inventory_hostname == opensvc_fallback_21_former
+    - "'opensvc-server' in ansible_facts.packages"
+
+- name: Stop what reads om3 on this machine
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [maintenant-cluster-alert.timer, opensvc-arbitrator.service]
+  failed_when: false
+
+- name: Stop the om3 daemon
+  ansible.builtin.systemd_service:
+    name: opensvc-server.service
+    state: stopped
+    enabled: false
+  when: "'opensvc-server' in ansible_facts.packages"
+
+- name: Purge om3
+  ansible.builtin.apt:
+    name: [opensvc-server, opensvc-client, opensvc-webapp]
+    state: absent
+    purge: true
+  when: "'opensvc-server' in ansible_facts.packages"
+
+# The same paths hold the 2.1 configuration: only removed before 2.1 is installed.
+- name: Look for the certificate store om3 mounts
+  ansible.builtin.command:
+    argv: [mountpoint, -q, /var/lib/opensvc/certs]
+  register: opensvc_fallback_21_certs
+  changed_when: false
+  failed_when: false
+  when: "'opensvc' not in ansible_facts.packages"
+
+# Lazily: a process that only has its working directory there must not block the removal.
+- name: Unmount the certificate store
+  ansible.builtin.command:
+    argv: [umount, --lazy, /var/lib/opensvc/certs]
+  changed_when: true
+  when: opensvc_fallback_21_certs.rc | default(1) == 0
+
+- name: Remove what om3 leaves behind, its repository and its pin
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/preferences.d/opensvc
+    - /etc/apt/sources.list.d/opensvc.sources
+    - /etc/apt/keyrings/opensvc.asc
+    - /etc/opensvc
+    - /var/lib/opensvc
+    - /var/log/opensvc
+    - /var/tmp/opensvc
+  when: "'opensvc' not in ansible_facts.packages"

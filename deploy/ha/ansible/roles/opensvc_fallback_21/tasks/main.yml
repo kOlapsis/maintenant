@@ -1,0 +1,28 @@
+---
+- name: Remove om3
+  ansible.builtin.include_tasks: uninstall.yml
+
+- name: Install OpenSVC 2.1 on the pinned release
+  ansible.builtin.include_tasks: install.yml
+
+- name: Form the cluster
+  ansible.builtin.include_tasks: cluster.yml
+  when: inventory_hostname in groups['opensvc_cluster']
+
+- name: Set up the quorum and the relay heartbeat
+  ansible.builtin.include_tasks: quorum.yml
+  when: inventory_hostname in groups['opensvc_cluster']
+
+- name: Declare the fencing callout with the 2.1 keyword
+  ansible.builtin.include_role:
+    name: fencing
+  vars:
+    fencing_stonith_keyword: cmd
+    fencing_om_get: om node get --kw
+    fencing_om_set_cmd: om node set
+    fencing_om_set_opt: --kw
+  when: inventory_hostname in groups['opensvc_cluster']
+
+- name: Declare the service
+  ansible.builtin.include_tasks: service.yml
+  when: inventory_hostname in groups['opensvc_cluster']

@@ -11,12 +11,15 @@
 # exercised is how a cluster discovers, during an incident, that it cannot
 # fence at all.
 #
+# In the IPMI example, `fence` is the BMC account and -f reads its password
+# from /etc/opensvc/fencing_ipmi.pass (root, 0600) on both nodes.
+#
 # $ha_fencing_target is set by the callout to the node being shot. It is a
 # shell variable, not a template: the target is only known when the fence runs.
 #
 #   ha_fencing_method: ipmi
-#   ha_fencing_command: 'ipmitool -H "$ha_fencing_target-bmc" -U "$IPMI_USER" -P "$IPMI_PASSWORD" chassis power off'
-#   ha_fencing_check_command: 'ipmitool -H "$ha_fencing_target-bmc" -U "$IPMI_USER" -P "$IPMI_PASSWORD" chassis power status'
+#   ha_fencing_command: 'ipmitool -H "$ha_fencing_target-bmc" -I lanplus -U fence -f /etc/opensvc/fencing_ipmi.pass chassis power off'
+#   ha_fencing_check_command: 'ipmitool -H "$ha_fencing_target-bmc" -I lanplus -U fence -f /etc/opensvc/fencing_ipmi.pass chassis power status'
 #
 # Power off leaves the peer down. For a power cycle (the peer boots again and
 # resyncs), see "Power off or power cycle" in deploy/ha/README.md.
@@ -36,3 +39,8 @@ ha_drbd_backing_device: ""
 #
 #   ha_alert_webhook: https://alerts.example.net/hooks/maintenant-cluster
 ha_alert_webhook: ""
+
+# The binary of the latest official release, verified against its signed
+# SHA256SUMS. Pin a tag (v1.11.0) to stay on it or to go back to it.
+maintenant_binary_source: release
+maintenant_release_tag: latest

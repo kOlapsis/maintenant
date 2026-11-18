@@ -1,0 +1,118 @@
+---
+- name: Refuse nodes the release has no binary for, or of different architectures
+  ansible.builtin.assert:
+    that:
+      - maintenant_release_architectures | length == 1
+      - maintenant_release_architectures | first in maintenant_release_arch_names
+    fail_msg: >-
+      The nodes run {{ maintenant_release_architectures | join(', ') }}: they must all run one of
+      {{ maintenant_release_arch_names | list | join(', ') }}, since every node runs the same binary.
+  vars:
+    maintenant_release_architectures: "{{ ansible_play_hosts | map('extract', hostvars, ['ansible_facts', 'architecture']) | unique | list }}"
+  run_once: true
+
+- name: Read the release
+  ansible.builtin.uri:
+    url: "https://api.github.com/repos/{{ maintenant_release_repo }}/releases/{{ 'latest' if maintenant_release_tag == 'latest' else 'tags/' ~ maintenant_release_tag }}"
+    headers:
+      Accept: application/vnd.github+json
+  register: maintenant_release
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+- name: Keep the release and the binary the nodes need
+  ansible.builtin.set_fact:
+    maintenant_installed_version: "{{ maintenant_release.json.tag_name }}"
+    maintenant_release_asset: "maintenant-{{ maintenant_release.json.tag_name }}-linux-{{ maintenant_release_arch_names[ansible_facts.architecture] }}"
+    maintenant_release_dir: "{{ maintenant_build_dir }}/release/{{ maintenant_release.json.tag_name }}"
+    maintenant_release_url: "https://github.com/{{ maintenant_release_repo }}/releases/download/{{ maintenant_release.json.tag_name }}"
+  run_once: true
+
+- name: Refuse a release without the binary
+  ansible.builtin.assert:
+    that: maintenant_release_asset in maintenant_release.json.assets | map(attribute='name')
+    fail_msg: "{{ maintenant_installed_version }} has no {{ maintenant_release_asset }}"
+  run_once: true
+
+- name: Create the directory the release is kept in
+  ansible.builtin.file:
+    path: "{{ maintenant_release_dir }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+- name: Download the checksums of the release and their signature
+  ansible.builtin.get_url:
+    url: "{{ maintenant_release_url }}/{{ item }}"
+    dest: "{{ maintenant_release_dir }}/{{ item }}"
+    mode: "0644"
+  loop: "{{ ['SHA256SUMS'] + ([] if maintenant_release_skip_cosign | bool else ['SHA256SUMS.bundle']) }}"
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+- name: Verify the signature of the checksums
+  when: not maintenant_release_skip_cosign | bool
+  delegate_to: localhost
+  run_once: true
+  become: false
+  block:
+    - name: Read the version of cosign
+      ansible.builtin.command:
+        argv: [cosign, version]
+      register: maintenant_cosign_version
+      changed_when: false
+      failed_when: false
+
+    # cosign 2 cannot read the bundle, which is all a release carries.
+    - name: Refuse a control machine without cosign 3
+      ansible.builtin.assert:
+        that: maintenant_cosign_major | int >= 3
+        fail_msg: >-
+          cosign 3 or later is required on the control machine to verify the release
+          ({{ 'not found' if maintenant_cosign_version.rc != 0 else 'found ' ~ maintenant_cosign_major }}).
+          Install it, or set maintenant_release_skip_cosign to keep only the sha256 check.
+      vars:
+        maintenant_cosign_major: >-
+          {{ maintenant_cosign_version.stdout | default('') | regex_findall('GitVersion:\s*v?(\d+)') | first | default('0') }}
+
+    - name: Verify the checksums were signed by the release workflow
+      ansible.builtin.command:
+        argv:
+          - cosign
+          - verify-blob
+          - --bundle
+          - "{{ maintenant_release_dir }}/SHA256SUMS.bundle"
+          - --certificate-identity-regexp
+          - '^https://github\.com/{{ maintenant_release_repo | regex_escape }}/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+          - --certificate-oidc-issuer
+          - https://token.actions.githubusercontent.com
+          - "{{ maintenant_release_dir }}/SHA256SUMS"
+      changed_when: false
+
+- name: Read the checksum of the binary
+  ansible.builtin.set_fact:
+    maintenant_release_sum: >-
+      {{ lookup('ansible.builtin.file', maintenant_release_dir ~ '/SHA256SUMS')
+         | regex_findall('^([0-9a-f]{64}) [ *]' ~ (maintenant_release_asset | regex_escape) ~ '$', multiline=True)
+         | first | default('') }}
+  run_once: true
+
+- name: Refuse a binary the checksums do not list
+  ansible.builtin.assert:
+    that: maintenant_release_sum | length == 64
+    fail_msg: "{{ maintenant_release_dir }}/SHA256SUMS lists no {{ maintenant_release_asset }}"
+  run_once: true
+
+- name: Download the product binary
+  ansible.builtin.get_url:
+    url: "{{ maintenant_release_url }}/{{ maintenant_release_asset }}"
+    dest: "{{ maintenant_build_dir }}/maintenant"
+    checksum: "sha256:{{ maintenant_release_sum }}"
+    mode: "0755"
+  delegate_to: localhost
+  run_once: true
+  become: false

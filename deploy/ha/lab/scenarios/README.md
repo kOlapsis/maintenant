@@ -44,6 +44,12 @@ authoritative for intent.
 - A scenario that tests a bounded local restart names it with `local_restart`: `resource` is
   `app` or `postgres`, and `failover` says whether the service is expected to move once the
   restarts run out (scenario 18) or to stay on the injected node (scenarios 7 and 10).
+- A scenario that tests what the binary does only in the Pro edition declares `requires: pro`
+  (scenario 27). `lab run-all` reads the edition the service runs before the first scenario,
+  and below Pro reports such a scenario *skipped*, with the reason, never failed. For the same
+  reason, below Pro the `writes` of `sqlite/drbd` are measured and reported but read
+  `skipped (Pro licence)` instead of deciding the verdict: the binary ignores
+  `synchronous=FULL` then.
 
 Two probes run continuously on the measurement machine between `lab up` and `lab down`: the
 availability probe (one request on the service address every 100 ms) and the write generator
@@ -420,12 +426,27 @@ have been bypassed, not that they can be.
 
 | | |
 |---|---|
-| **Injection** | On the active node, with the service frozen: stop `app#0`, then unmount the volume (`fs#0`) in `sqlite/drbd`, or rename the `maintenant` database aside and create an empty one in `postgres/streaming`, and start `app#0` alone. The injection fails if the product starts. |
+| **Injection** | On the active node, with the service frozen: stop `app#0`, then unmount the volume (`fs#0`) in `sqlite/drbd`, leaving in the bare mount point a copy of the licence cache the volume holds (what the licence server would write there; the bench licence has no server), or rename the `maintenant` database aside and create an empty one in `postgres/streaming`, and start `app#0` alone. The injection fails if the product starts. |
 | **Repair** | Delete what the refused start left in the bare mount point (only while the volume is unmounted), or drop the empty database and rename the original back, then start the instance and unfreeze the service. |
 | **Expected** | The role sets `MAINTENANT_REQUIRE_EXISTING_DATA=1` once the service has created its data set, so the product refuses to start and names that setting in the journal (tag `maintenant`). `app#0` stays down, the instance is not up in `om cluster status`, `lab status` is not green, and the service never moves (FR-036, FR-043). |
-| **Measures** | `failover_count` (expected: zero), `inventory`. |
+| **Measures** | `failover_count` (expected: zero), `inventory`. Skipped below Pro (`requires: pro`): the binary ignores the setting then. |
 
 Played on 2026-11-18 in both modes (`reports/20261118-001547-postgres-streaming`, `reports/20261118-013637-sqlite-drbd`): the start is refused in about 2 s, `failover_count` 0, nothing written outside the state root.
+
+## Update scenarios
+
+### 14. Binary update
+
+| | |
+|---|---|
+| **Injection** | Create a TCP endpoint on a closed port of the measurement machine and wait for its alert, then play `site-lab.yml` again with `maintenant_version` set to a new string: the same source, a binary that differs. The `maintenant` role installs it on both nodes, the `opensvc_service` role restarts `app#0` in place on the node that runs the service (`om maintenant instance restart --rid app#0`), and the `maintenant_agent` role restarts every agent on the new binary. |
+| **Repair** | Play `site-lab.yml` again with the source revision, then delete the endpoint. |
+| **Expected, all modes** | The service never moves and no storage resource is touched: the outage is the stop and start of the binary. The new binary starts once, finds no pending migration, and leaves the alert that was active before the update active under the same id, so nothing is raised or notified twice. No acknowledged write is lost. The agents come back under their identities; the telemetry identity and the licence do not change. |
+| **Measures** | `rto_ms`, `writes`, `agents`, `identities`, `failover_count` (expected: zero), `inventory`. |
+
+The verify step checks, on the node that holds the service, that the journal since the injection shows one `maintenant starting` with the new version and one `database migration` status, `no pending migrations`, and that the API reports that version.
+
+Played on 2026-11-18, five times per mode (`reports/20261118-151939-sqlite-drbd`, `reports/20261118-161713-postgres-streaming`): service unreachable 0.8 s in `sqlite/drbd` at every repetition, 0.9 s median and 1.2 s at worst in `postgres/streaming`, against 5.4 s and 5.8 s for a requested switchover on the same benches (scenario 1, `reports/20261118-154006-sqlite-drbd`, `reports/20261118-163934-postgres-streaming`). No write lost, `failover_count` 0, agents back under their ids within 2 s. Each agent restart leaves an agent `disconnected` alert opened and resolved in the same second, which is not the alert the verify step follows. The playbook restarts the product at every run, even from the same source: the embedded web interface's `sw.js` differs from one build to the next, so the binary does too.
 
 ## Server log
 

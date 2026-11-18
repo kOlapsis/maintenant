@@ -1,0 +1,98 @@
+---
+- name: Read the secret of the arbitrator
+  ansible.builtin.command:
+    argv: [om, cluster, get, --kw, cluster.secret]
+  register: opensvc_fallback_21_third_secret
+  changed_when: false
+  delegate_to: "{{ opensvc_fallback_21_third }}"
+  run_once: true
+  no_log: true
+
+- name: Read the quorum and relay settings the cluster holds
+  ansible.builtin.command:
+    argv: [om, cluster, get, --kw, "{{ item.key }}"]
+  register: opensvc_fallback_21_quorum_current
+  changed_when: false
+  failed_when: false
+  loop: "{{ opensvc_fallback_21_quorum_settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  run_once: true
+  no_log: true
+
+- name: Vote against the arbitrator and send a heartbeat through the relay
+  ansible.builtin.command:
+    argv: "{{ ['om', 'cluster', 'set'] + opensvc_fallback_21_quorum_settings.items() | map('join', '=') | map('regex_replace', '^', '--kw=') | list }}"
+  when: >-
+    opensvc_fallback_21_quorum_current.results | map(attribute='stdout') | map('trim') | list
+    != opensvc_fallback_21_quorum_settings.values() | map('string') | list
+  register: opensvc_fallback_21_quorum_set
+  changed_when: true
+  run_once: true
+  no_log: true
+
+- name: Wait for the new settings to reach this node
+  ansible.builtin.command:
+    argv: [om, cluster, get, --kw, "{{ item.key }}"]
+  register: opensvc_fallback_21_quorum_copied
+  changed_when: false
+  retries: 12
+  delay: 5
+  until: opensvc_fallback_21_quorum_copied.stdout | trim == item.value | string
+  loop: "{{ opensvc_fallback_21_quorum_settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: opensvc_fallback_21_quorum_set is changed
+  no_log: true
+
+# 2.1 never reloads a cluster.conf copied from a peer whose date predates its last reload.
+- name: Restart the agent so that it reads them
+  ansible.builtin.systemd_service:
+    name: opensvc-agent.service
+    state: restarted
+  when:
+    - opensvc_fallback_21_quorum_set is changed
+    - inventory_hostname != opensvc_fallback_21_former
+
+- name: Wait for the restarted daemon to answer
+  ansible.builtin.command:
+    argv: [om, daemon, running]
+  register: opensvc_fallback_21_restarted
+  changed_when: false
+  failed_when: false
+  retries: 12
+  delay: 5
+  until: opensvc_fallback_21_restarted.rc == 0
+  when:
+    - opensvc_fallback_21_quorum_set is changed
+    - inventory_hostname != opensvc_fallback_21_former
+
+- name: Read the split action this node holds
+  ansible.builtin.command:
+    argv: [om, node, get, --kw, node.split_action]
+  register: opensvc_fallback_21_split_current
+  changed_when: false
+  failed_when: false
+
+- name: Set the split action of this node
+  ansible.builtin.command:
+    argv: [om, node, set, --kw, "node.split_action={{ opensvc_fallback_21_split_action }}"]
+  when: opensvc_fallback_21_split_current.stdout | trim != opensvc_fallback_21_split_action
+  changed_when: true
+
+- name: Wait for the daemon to hold the arbitrator and to hear each peer through the relay
+  ansible.builtin.command:
+    argv: [om, daemon, status, --format, json]
+  register: opensvc_fallback_21_live
+  changed_when: false
+  retries: 24
+  delay: 5
+  until: >-
+    ((opensvc_fallback_21_live.stdout | from_json).monitor.nodes[ansible_facts.hostname].arbitrators
+     | default({}, true) | dict2items | map(attribute='value')
+     | selectattr('status', 'equalto', 'up') | list | length) == 1
+    and ((opensvc_fallback_21_live.stdout | from_json)['hb#2.rx'].peers | default({}) | dict2items
+         | selectattr('value.beating', 'defined') | selectattr('value.beating')
+         | map(attribute='key') | sort | list)
+        == groups['opensvc_cluster'] | reject('equalto', inventory_hostname)
+           | map('extract', hostvars, ['ansible_facts', 'hostname']) | sort | list

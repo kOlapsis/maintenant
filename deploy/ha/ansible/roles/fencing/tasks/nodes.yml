@@ -8,7 +8,7 @@
     group: root
 
 - name: Read the stonith commands this node holds
-  ansible.builtin.command: "om node config get --kw stonith#{{ item }}.command"
+  ansible.builtin.command: "{{ fencing_om_get }} stonith#{{ item }}.{{ fencing_stonith_keyword }}"
   register: fencing_current
   changed_when: false
   failed_when: false
@@ -25,13 +25,13 @@
 
 - name: Declare the callout for every cluster node
   ansible.builtin.command: >-
-    om node config update
-    {% for node in groups['opensvc_cluster'] %} --set '{{ "stonith#" ~ node }}.command={{ fencing_agent }} {{ node }}'{% endfor %}
+    {{ fencing_om_set_cmd }}
+    {% for node in groups['opensvc_cluster'] %} {{ fencing_om_set_opt }} '{{ "stonith#" ~ node }}.{{ fencing_stonith_keyword }}={{ fencing_agent }} {{ node }}'{% endfor %}
   when: fencing_mismatch | length > 0
   changed_when: true
 
 - name: Read the stonith commands back
-  ansible.builtin.command: "om node config get --kw stonith#{{ item }}.command"
+  ansible.builtin.command: "{{ fencing_om_get }} stonith#{{ item }}.{{ fencing_stonith_keyword }}"
   register: fencing_after
   changed_when: false
   loop: "{{ groups['opensvc_cluster'] }}"
@@ -42,7 +42,7 @@
   ansible.builtin.assert:
     that: (item.stdout | trim) == (fencing_agent ~ ' ' ~ item.item)
     fail_msg: >-
-      stonith#{{ item.item }}.command is "{{ item.stdout | trim }}" on
+      stonith#{{ item.item }}.{{ fencing_stonith_keyword }} is "{{ item.stdout | trim }}" on
       {{ inventory_hostname }}, expected "{{ fencing_agent }} {{ item.item }}".
   loop: "{{ fencing_after.results }}"
   loop_control:

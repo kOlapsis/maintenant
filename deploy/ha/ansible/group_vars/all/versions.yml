@@ -32,6 +32,12 @@ opensvc_version: "v3.0.0-rc62"
 opensvc_package_version: "3.0.0~rc62.0.ge29c763a7+deb12"
 opensvc_apt_branch: "prod"
 
+# OpenSVC 2.1, the fallback the criteria of plan.md may call for (FR-061). The
+# package is architecture independent and served without an apt suite: the
+# checksum pins it. 2.1-2080 came out the day before the pin was chosen.
+opensvc_fallback_21_package_version: "2.1-2076"
+opensvc_fallback_21_package_sha256: f4170b9b4ad3e5e3b81edc1c430280ebe2091c8ccd6ccb5a96e7cf9a26cb3e9b
+
 # DRBD 9, from the vendor packages. Protocol C, after-sb-* set to disconnect,
 # no automatic resolution that throws writes away (FR-018, FR-023).
 drbd_version: "9.2"

@@ -1,0 +1,110 @@
+---
+# Scenario 14, Binary update (FR-048, US6 acceptance scenario 3).
+#
+# The operator procedure itself: the site playbook played again with a binary
+# built from the same source under another version string. The role installs
+# it on both nodes and restarts app#0 in place where the service runs; nothing
+# moves. An endpoint that is down before the update shows whether the restart
+# raises or notifies its alert a second time.
+id: 14
+slug: binary-update
+name: Binary update
+source: FR-048
+repetitions: 5
+injection:
+  'on': host
+  command: |
+    set -eu
+    base="http://$LAB_SERVICE_ADDRESS:8080"
+    version="lab-update-$(date -u +%Y%m%d%H%M%S)"
+    if ! curl -fsS -m 5 "$base/api/v1/endpoints" | jq -e '.endpoints[]? | select(.name == "lab-update-down")' >/dev/null; then
+      curl -fsS -m 10 -X POST "$base/api/v1/endpoints" -H 'Content-Type: application/json' \
+        -d "{\"name\": \"lab-update-down\", \"target\": \"$LAB_MEASUREMENT_ADDRESS:9\", \"endpoint_type\": \"tcp\", \"interval\": \"5s\", \"timeout\": \"2s\"}" >/dev/null
+    fi
+    tries=0
+    until curl -fsS -m 5 "$base/api/v1/alerts/active" | jq -e '[.[][] | select(.source == "endpoint" and .entity_name == "lab-update-down")] | length == 1' >/dev/null; do
+      tries=$((tries + 1))
+      if [ "$tries" -ge 30 ]; then
+        echo "the alert of lab-update-down never fired" >&2
+        exit 1
+      fi
+      sleep 2
+    done
+    curl -fsS -m 5 "$base/api/v1/alerts/active" | jq -c '[.[][] | {id, entity_id}]' >"$LAB_RUN_DIR/14-alerts"
+    date +%s >"$LAB_RUN_DIR/14-since"
+    printf '%s\n' "$version" >"$LAB_RUN_DIR/14-version"
+    cd "$(dirname "$LAB_CLI")/../ansible"
+    ansible-playbook -i "${LAB_INVENTORY:-inventories/lab/hosts.yml}" site-lab.yml \
+      -e "ha_mode=$LAB_MODE" -e "maintenant_version=$version"
+repair:
+  'on': host
+  command: |
+    set -eu
+    base="http://$LAB_SERVICE_ADDRESS:8080"
+    rm -f "$LAB_RUN_DIR/14-alerts" "$LAB_RUN_DIR/14-since"
+    cd "$(dirname "$LAB_CLI")/../ansible"
+    git describe --tags --always --dirty >"$LAB_RUN_DIR/14-version"
+    ansible-playbook -i "${LAB_INVENTORY:-inventories/lab/hosts.yml}" site-lab.yml -e "ha_mode=$LAB_MODE"
+    for id in $(curl -fsS -m 5 "$base/api/v1/endpoints" | jq -r '.endpoints[]? | select(.name == "lab-update-down") | .id'); do
+      curl -fsS -m 10 -X DELETE "$base/api/v1/endpoints/$id"
+    done
+verify:
+  'on': host
+  # After the injection, also: one start of the new binary, no migration applied, and no alert active before it resolved or raised again.
+  command: |
+    set -eu
+    base="http://$LAB_SERVICE_ADDRESS:8080"
+    curl -fsS -m 5 "$base/api/v1/health" |
+      jq -e --arg v "$(cat "$LAB_RUN_DIR/14-version")" '.status == "ok" and .storage.connected and .version == $v' >/dev/null
+    [ -f "$LAB_RUN_DIR/14-alerts" ] || exit 0
+    since=$(cat "$LAB_RUN_DIR/14-since")
+    $LAB_SSH_ACTIVE "sudo -n journalctl --quiet --no-pager -t maintenant -o cat --since @$since" |
+      jq -Rn --arg v "$(cat "$LAB_RUN_DIR/14-version")" '[inputs | fromjson? | objects] as $l
+        | ([$l[] | select(.msg == "maintenant starting") | .version] == [$v])
+        and ([$l[] | select(.msg == "database migration" and has("status")) | .status] == ["no pending migrations"])
+        and ([$l[] | select(.msg == "database migration" and .dirty == true)] == [])' |
+      grep -qx true
+    curl -fsS -m 5 "$base/api/v1/alerts/active" |
+      jq -e --slurpfile b "$LAB_RUN_DIR/14-alerts" '[.[][] | .id] as $now | all($b[0][]; .id as $i | $now | index($i) != null)' >/dev/null
+    curl -fsS -m 5 "$base/api/v1/alerts?limit=200" |
+      jq -e --slurpfile b "$LAB_RUN_DIR/14-alerts" --argjson since "$since" '
+        [.alerts[] | select((.created_at | fromdateiso8601) >= $since) | select(.entity_id as $e | $b[0] | map(.entity_id) | index($e))
+         | select(.id as $i | $b[0] | map(.id) | index($i) | not)]
+        | length == 0' >/dev/null
+measures:
+- rto_ms
+- writes
+- agents
+- identities
+- failover_count
+- inventory
+modes:
+  ip-only:
+    applicable: true
+    max_rto_s: 10
+    expected: 'The binary is replaced on both nodes and the product restarts in place on the active
+      node; the service never moves. The outage is the stop and start of the binary alone. The
+      restart applies no migration and leaves the alert that was active before it as it was. Data is local to each node in this mode, so
+      writes are not compared.'
+  postgres/streaming:
+    applicable: true
+    max_rto_s: 10
+    expected: 'The binary is replaced on both nodes and the product restarts in place on the
+      primary; the service never moves and PostgreSQL is not touched. The outage is the stop and
+      start of the binary alone, a few seconds. No acknowledged write is lost and none is stored
+      twice. The new binary starts once, finds no pending migration, and neither raises again nor
+      resolves the alert that was active before the update, so it notifies nothing. The agents keep
+      their identities and the telemetry identity and the licence do not change.'
+  sqlite/drbd:
+    applicable: true
+    max_rto_s: 10
+    expected: 'The binary is replaced on both nodes and the product restarts in place on the node
+      that holds the volume; the volume is neither demoted nor unmounted and the service never
+      moves. The outage is the stop and start of the binary alone, a few seconds. No acknowledged
+      write is lost and none is stored twice. The new binary starts once, finds no pending
+      migration, and neither raises again nor resolves the alert that was active before the
+      update, so it notifies nothing. The agents keep their identities and the telemetry identity
+      and the licence do not change.'
+  postgres/drbd:
+    applicable: false
+    reason: mode not built on the bench
