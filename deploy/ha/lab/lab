@@ -156,7 +156,11 @@ usage: lab <command> [options]
   chaos <n>              inject scenario n
   heal <n>               repair scenario n
   run-all [--mode <mode>] [--repeat <k>] [--scenario <n>]
-  report [--run <id>]
+  report [--run <id>]    render the report of a run (default: the latest)
+  report --compare <a> <b>
+                         compare two runs (ids or directories); exits 1
+                         when a verdict or a setting differs, or a timing
+                         falls outside the tolerance
   giveback               move the service back to the preferred node, refused
                          while that node's copy of the data is not up to date
   inventory [--since <date>] [--self-test]
@@ -2144,8 +2148,96 @@ JQEOF
 	jq -r --argjson node_set "$(jq -nc --argjson n "$NODE_MEASURES" --argjson s "$STATE_MEASURES" '$n + $s')" -f "$TMP/render.jq" "$run_json_file"
 }
 
+# Two timings agree when they differ by at most the larger of these two bounds.
+COMPARE_TOLERANCE_S=10
+COMPARE_TOLERANCE_RATIO=0.5
+
+run_json_of() {
+	if [ -d "$1" ]; then
+		printf '%s/run.json\n' "$1"
+	else
+		printf '%s/reports/%s/run.json\n' "$HA_DIR" "$1"
+	fi
+}
+
+# Writes to $3 {ok, lines}: the differences between the run.json files $1 and $2.
+compare_reports() {
+	cat >"$TMP/compare.jq" <<'JQEOF'
+def num(f): (try f catch null) as $v | if ($v | type) == "number" then $v else null end;
+def secs(f): num(f) | if . == null then null else . / 1000 end;
+def mode_s: if .backend == null then .replication else "\(.backend)/\(.replication)" end;
+def timings($s): [
+	["rto p50", secs($s.measures.rto_ms.p50)],
+	["rto max", secs($s.measures.rto_ms.max)],
+	["telemetry gap", num($s.measures.telemetry_gap_s)],
+	["agent reconnection", num($s.measures.agents.max_reconnect_s)],
+	["detection delay", num($s.measures.detection_delay_s)]
+];
+def absval: if . < 0 then -. else . end;
+def within($x; $y): (($x - $y) | absval) <= ([$tol_s, $tol_ratio * ([$x, $y] | max)] | max);
+def round1: . * 10 | round / 10;
+def scenario($r; $id): [$r.scenarios[] | select(.id == $id)][0];
+
+$a[0] as $a | $b[0] as $b
+| ([$a.scenarios[].id, $b.scenarios[].id] | unique) as $ids
+| [ $ids[] as $id
+    | scenario($a; $id) as $sa | scenario($b; $id) as $sb
+    | [timings($sa), timings($sb)] | transpose
+    | map(select(.[0][1] != null and .[1][1] != null and (within(.[0][1]; .[1][1]) | not))
+          | "\(.[0][0]) \(.[0][1] | round1)s / \(.[1][1] | round1)s") as $out
+    | { id: $id, name: ($sa.name // $sb.name), va: ($sa.verdict // "absent"), vb: ($sb.verdict // "absent"),
+        ra: ($sa.repetitions // 0), rb: ($sb.repetitions // 0), out: $out } ] as $rows
+| ( (if ($a.mode | mode_s) != ($b.mode | mode_s) then ["mode: \($a.mode | mode_s) / \($b.mode | mode_s)"] else [] end)
+    + [ ([$a.settings, $b.settings] | map(keys) | add | unique)[] as $k
+        | select($a.settings[$k] != $b.settings[$k])
+        | "\($k): \($a.settings[$k] | tojson) / \($b.settings[$k] | tojson)" ] ) as $setting_diff
+| [ ([$a.versions, $b.versions] | map(keys) | add | unique)[] as $k
+    | select($a.versions[$k] != $b.versions[$k])
+    | "\($k): \($a.versions[$k] // "n/a") / \($b.versions[$k] // "n/a")" ] as $version_diff
+| ([$rows[] | select(.va != .vb)] | length) as $verdicts_differ
+| ([$rows[] | select((.out | length) > 0)] | length) as $timings_out
+| { ok: (($setting_diff | length) == 0 and $verdicts_differ == 0 and $timings_out == 0),
+    lines: (
+      ["# HA bench comparison \($a.run_id) / \($b.run_id)",
+       "",
+       "Mode: \($a.mode | mode_s) / \($b.mode | mode_s)",
+       "",
+       "Tolerance: two timings agree when they differ by at most \($tol_s)s or \($tol_ratio * 100 | round)% of the larger, whichever is greater. Verdicts and settings must be identical.",
+       "",
+       "## Settings",
+       ""]
+      + (if ($setting_diff | length) == 0 then ["identical"] else [$setting_diff[] | "- differs, \(.)"] end)
+      + ["", "## Versions", ""]
+      + (if ($version_diff | length) == 0 then ["identical"] else [$version_diff[] | "- \(.)"] end)
+      + ["",
+         "## Scenarios",
+         "",
+         "| # | Scenario | Verdict | Repetitions | Timings outside the tolerance |",
+         "|---|---|---|---|---|"]
+      + [ $rows[]
+          | "| \(.id) | \(.name) | "
+            + (if .va == .vb then .va else "differs: \(.va) / \(.vb)" end)
+            + " | \(.ra) / \(.rb) | "
+            + (if (.out | length) == 0 then "-" else (.out | join("; ")) end)
+            + " |" ]
+      + ["",
+         "## Result",
+         "",
+         "- settings that differ: \($setting_diff | length)",
+         "- verdicts that differ: \($verdicts_differ)",
+         "- scenarios with a timing outside the tolerance: \($timings_out)",
+         "- comparable: \(if ($setting_diff | length) == 0 and $verdicts_differ == 0 and $timings_out == 0 then "yes" else "no" end)"]
+    ) }
+JQEOF
+	jq -n --slurpfile a "$1" --slurpfile b "$2" \
+		--argjson tol_s "$COMPARE_TOLERANCE_S" --argjson tol_ratio "$COMPARE_TOLERANCE_RATIO" \
+		-f "$TMP/compare.jq" >"$3"
+}
+
 cmd_report() {
 	run_id=""
+	compare_a=""
+	compare_b=""
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		--run)
@@ -2153,11 +2245,29 @@ cmd_report() {
 			run_id=$2
 			shift 2
 			;;
+		--compare)
+			[ $# -ge 3 ] || die "--compare takes two runs" 2
+			compare_a=$2
+			compare_b=$3
+			shift 3
+			;;
 		*) die "unknown option for report: $1" 2 ;;
 		esac
 	done
 
 	need jq
+
+	if [ -n "$compare_a" ]; then
+		[ -z "$run_id" ] || die "--run and --compare exclude each other" 2
+		a_json=$(run_json_of "$compare_a")
+		b_json=$(run_json_of "$compare_b")
+		[ -f "$a_json" ] || die "no run.json for $compare_a" 2
+		[ -f "$b_json" ] || die "no run.json for $compare_b" 2
+		compare_reports "$a_json" "$b_json" "$TMP/compare.json"
+		jq -r '.lines[]' "$TMP/compare.json"
+		jq -e '.ok' "$TMP/compare.json" >/dev/null
+		return
+	fi
 
 	reports_dir="$HA_DIR/reports"
 	if [ -z "$run_id" ]; then

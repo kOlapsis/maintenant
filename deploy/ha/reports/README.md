@@ -48,5 +48,8 @@ which is authoritative. In short, each report carries:
 
 ## Comparing
 
-`lab report --compare <run-a> <run-b>` renders the differences. The documented tolerance
-covers timing measures only: verdicts must be identical.
+`lab report --compare <run-a> <run-b>` renders the differences and exits 1 unless the mode,
+the settings and every scenario verdict are identical and every timing measured on both sides
+agrees. Two timings agree when they differ by at most 10 s or 50 % of the larger, whichever is
+greater; the timings compared are the RTO median and maximum, the telemetry gap, the agent
+reconnection and the detection delay. Version differences are listed but never fail it.
