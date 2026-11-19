@@ -431,7 +431,7 @@ have been bypassed, not that they can be.
 | **Expected** | The role sets `MAINTENANT_REQUIRE_EXISTING_DATA=1` once the service has created its data set, so the product refuses to start and names that setting in the journal (tag `maintenant`). `app#0` stays down, the instance is not up in `om cluster status`, `lab status` is not green, and the service never moves (FR-036, FR-043). |
 | **Measures** | `failover_count` (expected: zero), `inventory`. Skipped below Pro (`requires: pro`): the binary ignores the setting then. |
 
-Played on 2026-11-18 in both modes (`reports/20261118-001547-postgres-streaming`, `reports/20261118-013637-sqlite-drbd`): the start is refused in about 2 s, `failover_count` 0, nothing written outside the state root.
+Played on 2026-11-18 in both modes: the start is refused in about 2 s, `failover_count` 0, nothing written outside the state root.
 
 ## Update scenarios
 
@@ -446,7 +446,7 @@ Played on 2026-11-18 in both modes (`reports/20261118-001547-postgres-streaming`
 
 The verify step checks, on the node that holds the service, that the journal since the injection shows one `maintenant starting` with the new version and one `database migration` status, `no pending migrations`, and that the API reports that version.
 
-Played on 2026-11-18, five times per mode (`reports/20261118-151939-sqlite-drbd`, `reports/20261118-161713-postgres-streaming`): service unreachable 0.8 s in `sqlite/drbd` at every repetition, 0.9 s median and 1.2 s at worst in `postgres/streaming`, against 5.4 s and 5.8 s for a requested switchover on the same benches (scenario 1, `reports/20261118-154006-sqlite-drbd`, `reports/20261118-163934-postgres-streaming`). No write lost, `failover_count` 0, agents back under their ids within 2 s. Each agent restart leaves an agent `disconnected` alert opened and resolved in the same second, which is not the alert the verify step follows. The playbook restarts the product at every run, even from the same source: the embedded web interface's `sw.js` differs from one build to the next, so the binary does too.
+Played on 2026-11-18, five times per mode: service unreachable 0.8 s in `sqlite/drbd` at every repetition, 0.9 s median and 1.2 s at worst in `postgres/streaming`, against 5.4 s and 5.8 s for a requested switchover on the same benches (scenario 1, three times per mode, the same day). No write lost, `failover_count` 0, agents back under their ids within 2 s. Each agent restart leaves an agent `disconnected` alert opened and resolved in the same second, which is not the alert the verify step follows. The playbook restarts the product at every run, even from the same source: the embedded web interface's `sw.js` differs from one build to the next, so the binary does too.
 
 ## Server log
 

@@ -1556,6 +1556,17 @@ $ver_out"
 	printf '%s\n' "$scenario" >>"$scenarios_ndjson"
 }
 
+# Removes every other report of the mode of run $1: only the latest complete run of a mode is kept.
+prune_reports() {
+	flat=${1#????????-??????-}
+	for dir in "$HA_DIR/reports"/????????-??????-"$flat"; do
+		if [ -d "$dir" ] && [ "${dir##*/}" != "$1" ]; then
+			rm -rf -- "$dir"
+			info "removed the earlier report ${dir##*/}"
+		fi
+	done
+}
+
 cmd_run_all() {
 	mode=""
 	repeat=""
@@ -1691,6 +1702,9 @@ cmd_run_all() {
 
 	printf '%s\n' "$run_json" >"$report_dir/run.json"
 	render_report "$report_dir/run.json" >"$report_dir/run.md"
+	if [ -z "$only" ] && [ "$RUN_ALL_ABORTED" -eq 0 ]; then
+		prune_reports "$run_id"
+	fi
 
 	pass=$(printf '%s' "$run_json" | jq -r '.totals.pass')
 	fail=$(printf '%s' "$run_json" | jq -r '.totals.fail')

@@ -44,3 +44,12 @@ run_dir() {
 	[ "$status" -eq 1 ]
 	[[ "$output" == *"- differs, hb_timeout_s: 15 / 20"* ]]
 }
+
+@test "a complete run removes the earlier reports of its mode and only of its mode" {
+	for id in 20261101-100000-sqlite-drbd 20261102-100000-sqlite-drbd 20261103-100000-sqlite-drbd 20261101-100000-postgres-streaming; do
+		mkdir -p "$BATS_TEST_TMPDIR/reports/$id"
+	done
+	run env LAB_SOURCED=1 sh -c '. "$0"; HA_DIR=$1; prune_reports 20261102-100000-sqlite-drbd' "$LAB" "$BATS_TEST_TMPDIR"
+	[ "$status" -eq 0 ]
+	[ "$(ls "$BATS_TEST_TMPDIR/reports" | paste -sd' ' -)" = "20261101-100000-postgres-streaming 20261102-100000-sqlite-drbd" ]
+}

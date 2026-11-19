@@ -1,0 +1,3552 @@
+{
+  "run_id": "20261118-002803-postgres-streaming",
+  "mode": {
+    "backend": "postgres",
+    "replication": "streaming"
+  },
+  "versions": {
+    "maintenant": "v1.11.0-72-g173bae54-dirty",
+    "edition": "pro",
+    "opensvc": "om version v3.0.0-rc62-0-ge29c763a7",
+    "drbd": null,
+    "postgres": "16.15-1.pgdg12+2",
+    "kernel": "6.1.0-53-cloud-amd64",
+    "lab_commit": "173bae54"
+  },
+  "settings": {
+    "sqlite_synchronous": "NORMAL",
+    "hb_timeout_s": null,
+    "ready_period_s": null,
+    "quorum": true,
+    "stonith": true,
+    "sync_standby": "block",
+    "local_restarts": {
+      "app": 2,
+      "postgres": 2
+    },
+    "max_slot_wal_keep_size": "2GB"
+  },
+  "inventory": {
+    "verdict": "pass",
+    "outside_volume": [],
+    "written": {
+      "site-a": [
+        "/var/lib/maintenant",
+        "/var/lib/maintenant/.maintenant-license",
+        "/var/lib/maintenant/.maintenant-write-probe-2324997864",
+        "/var/lib/maintenant/.maintenant-write-probe-3145389422",
+        "/var/lib/maintenant/.maintenant-write-probe-3267295236",
+        "/var/lib/maintenant/.maintenant-write-probe-3564892849",
+        "/var/lib/maintenant/.maintenant-write-probe-36709582",
+        "/var/lib/maintenant/shm",
+        "/var/lib/maintenant/shm/.maintenant-write-probe"
+      ],
+      "site-b": [
+        "/var/lib/maintenant",
+        "/var/lib/maintenant/.maintenant-license",
+        "/var/lib/maintenant/.maintenant-write-probe-1139293805",
+        "/var/lib/maintenant/.maintenant-write-probe-200370999",
+        "/var/lib/maintenant/.maintenant-write-probe-3260351080",
+        "/var/lib/maintenant/.maintenant-write-probe-3469995353",
+        "/var/lib/maintenant/.maintenant-write-probe-3956422050",
+        "/var/lib/maintenant/shm",
+        "/var/lib/maintenant/shm/.maintenant-write-probe"
+      ]
+    },
+    "reasons": []
+  },
+  "scenarios": [
+    {
+      "id": 1,
+      "name": "Clean switchover",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "telemetry_gap_s",
+        "alerts_induced",
+        "agents",
+        "identities"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 7200,
+          "p50": 7200,
+          "max": 7200
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 21,
+          "refused": 32,
+          "unknown": 3,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 3
+        },
+        "telemetry_gap_s": 9.000061479,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 1.9999880540000001,
+          "new_agent_ids": []
+        },
+        "identities": {
+          "repetitions": 1,
+          "unchanged": 1,
+          "changed": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:28:11.395081263Z",
+          "t1": "2026-11-18T00:28:12.725968238Z",
+          "t_end": "2026-11-18T00:28:45.604336309Z",
+          "holder_t0": "site-b",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 7200,
+          "availability": {
+            "from": "2026-11-18T00:28:11.395081263Z",
+            "to": "2026-11-18T00:28:22.725968238Z",
+            "samples": 113,
+            "failed": 72,
+            "rto_ms": 7200,
+            "outage_start": "2026-11-18T00:28:13.62568131Z",
+            "outage_end": "2026-11-18T00:28:20.82621851Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:28:11.395081263Z",
+            "to": "2026-11-18T00:28:22.725968238Z",
+            "agents_to": "2026-11-18T00:29:42.725968238Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 9.000061479,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 1.9999880540000001,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 890
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:28:11.395081263Z",
+            "to": "2026-11-18T00:28:22.725968238Z",
+            "ack": 21,
+            "refused": 32,
+            "unknown": 3,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 3,
+            "recorded": 1254
+          },
+          "writes_error": null,
+          "node_measures": null,
+          "inventory": null,
+          "identities": {
+            "before": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "after": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "changed": []
+          },
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Abrupt loss of the active node",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "telemetry_gap_s",
+        "telemetry_samples_lost",
+        "alerts_induced",
+        "agents",
+        "nodes_written",
+        "inventory",
+        "primary_count",
+        "former_primary_rebuild",
+        "identities"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 30100,
+          "p50": 30100,
+          "max": 30100
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 71,
+          "refused": 69,
+          "unknown": 13,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 13
+        },
+        "telemetry_gap_s": 35.000020444,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 2,
+          "reconnected": 2,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 5.000020982,
+          "new_agent_ids": []
+        },
+        "primary_count": {
+          "min": 1,
+          "max": 1,
+          "two_primaries": 0
+        },
+        "former_primary_rebuild": {
+          "repetitions": 1,
+          "rebuilt": 1,
+          "methods": [
+            "rewind"
+          ],
+          "max_duration_s": 3.459,
+          "primary_started_before_rebuild": 0
+        },
+        "nodes_written": 1,
+        "inventory": {
+          "repetitions": 1,
+          "pass": 1,
+          "not_measured": 0,
+          "outside_volume": []
+        },
+        "identities": {
+          "repetitions": 1,
+          "unchanged": 1,
+          "changed": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:29:52.596695135Z",
+          "t1": "2026-11-18T00:30:23.499102609Z",
+          "t_end": "2026-11-18T00:31:04.261878026Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 30100,
+          "availability": {
+            "from": "2026-11-18T00:29:52.596695135Z",
+            "to": "2026-11-18T00:30:33.499102609Z",
+            "samples": 409,
+            "failed": 301,
+            "rto_ms": 30100,
+            "outage_start": "2026-11-18T00:29:53.226449082Z",
+            "outage_end": "2026-11-18T00:30:23.326453382Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:29:52.596695135Z",
+            "to": "2026-11-18T00:30:33.499102609Z",
+            "agents_to": "2026-11-18T00:31:53.499102609Z",
+            "faulted_hosts": [
+              "site-a"
+            ],
+            "faulted_agent_ids": [
+              "d1237e4d-8aa3-4aeb-ebe8-51c761e2294d"
+            ],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 35.000020444,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-b"
+              ],
+              "reconnected": 2,
+              "missing": [],
+              "max_reconnect_s": 5.000020982,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 1008
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:29:52.596695135Z",
+            "to": "2026-11-18T00:30:33.499102609Z",
+            "ack": 71,
+            "refused": 69,
+            "unknown": 13,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 13,
+            "recorded": 1414
+          },
+          "writes_error": null,
+          "node_measures": {
+            "nodes_written": 1,
+            "primary_count": {
+              "count": 1,
+              "nodes": [
+                "site-b"
+              ],
+              "two_primaries": 0
+            },
+            "former_primary_rebuild": {
+              "node": "site-a",
+              "rebuilt": true,
+              "method": "rewind",
+              "duration_s": 3.459,
+              "primary_started_before_rebuild": false
+            },
+            "errors": {}
+          },
+          "inventory": {
+            "verdict": "pass",
+            "outside_volume": [],
+            "written": {
+              "site-b": [
+                "/var/lib/maintenant",
+                "/var/lib/maintenant/.maintenant-license",
+                "/var/lib/maintenant/.maintenant-write-probe-3469995353",
+                "/var/lib/maintenant/shm",
+                "/var/lib/maintenant/shm/.maintenant-write-probe"
+              ]
+            },
+            "reasons": []
+          },
+          "identities": {
+            "before": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "after": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "changed": []
+          },
+          "identities_error": null,
+          "faulted_hosts": [
+            "site-a"
+          ],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Kernel panic",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "telemetry_gap_s",
+        "agents",
+        "nodes_written",
+        "inventory",
+        "primary_count",
+        "former_primary_rebuild",
+        "identities"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 32099,
+          "p50": 32099,
+          "max": 32099
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 72,
+          "refused": 106,
+          "unknown": 14,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 1,
+          "unknown_absent": 13
+        },
+        "telemetry_gap_s": 34.999987449,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 2,
+          "reconnected": 2,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 3.999941195,
+          "new_agent_ids": []
+        },
+        "primary_count": {
+          "min": 1,
+          "max": 1,
+          "two_primaries": 0
+        },
+        "former_primary_rebuild": {
+          "repetitions": 1,
+          "rebuilt": 1,
+          "methods": [
+            "rewind"
+          ],
+          "max_duration_s": 3.986,
+          "primary_started_before_rebuild": 0
+        },
+        "nodes_written": 1,
+        "inventory": {
+          "repetitions": 1,
+          "pass": 1,
+          "not_measured": 0,
+          "outside_volume": []
+        },
+        "identities": {
+          "repetitions": 1,
+          "unchanged": 1,
+          "changed": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:32:03.642683492Z",
+          "t1": "2026-11-18T00:32:39.394529605Z",
+          "t_end": "2026-11-18T00:33:19.413314124Z",
+          "holder_t0": "site-b",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 32099,
+          "availability": {
+            "from": "2026-11-18T00:32:03.642683492Z",
+            "to": "2026-11-18T00:32:49.394529605Z",
+            "samples": 457,
+            "failed": 321,
+            "rto_ms": 32099,
+            "outage_start": "2026-11-18T00:32:05.526279396Z",
+            "outage_end": "2026-11-18T00:32:37.625670585Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:32:03.642683492Z",
+            "to": "2026-11-18T00:32:49.394529605Z",
+            "agents_to": "2026-11-18T00:34:09.394529605Z",
+            "faulted_hosts": [
+              "site-b"
+            ],
+            "faulted_agent_ids": [
+              "e4f390c9-c0ae-c812-f565-5f9f9e2cda2b"
+            ],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 34.999987449,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a"
+              ],
+              "reconnected": 2,
+              "missing": [],
+              "max_reconnect_s": 3.999941195,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 1131
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:32:03.642683492Z",
+            "to": "2026-11-18T00:32:49.394529605Z",
+            "ack": 72,
+            "refused": 106,
+            "unknown": 14,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 1,
+            "unknown_absent": 13,
+            "recorded": 1578
+          },
+          "writes_error": null,
+          "node_measures": {
+            "nodes_written": 1,
+            "primary_count": {
+              "count": 1,
+              "nodes": [
+                "site-a"
+              ],
+              "two_primaries": 0
+            },
+            "former_primary_rebuild": {
+              "node": "site-b",
+              "rebuilt": true,
+              "method": "rewind",
+              "duration_s": 3.986,
+              "primary_started_before_rebuild": false
+            },
+            "errors": {}
+          },
+          "inventory": {
+            "verdict": "pass",
+            "outside_volume": [],
+            "written": {
+              "site-a": [
+                "/var/lib/maintenant",
+                "/var/lib/maintenant/.maintenant-license",
+                "/var/lib/maintenant/shm"
+              ]
+            },
+            "reasons": []
+          },
+          "identities": {
+            "before": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "after": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "changed": []
+          },
+          "identities_error": null,
+          "faulted_hosts": [
+            "site-b"
+          ],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Freeze of the cluster agent, without a crash",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "nodes_written",
+        "alerts_induced",
+        "failover_count",
+        "agent_watchdog_restart"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 71,
+          "refused": 644,
+          "unknown": 0,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 1.000094327,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "failover_count": 0,
+        "agent_watchdog_restart": 1,
+        "nodes_written": 1
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:34:19.119780783Z",
+          "t1": "2026-11-18T00:35:20.563777935Z",
+          "t_end": "2026-11-18T00:35:26.143325765Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T00:34:19.119780783Z",
+            "to": "2026-11-18T00:35:30.563777935Z",
+            "samples": 715,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:34:19.119780783Z",
+            "to": "2026-11-18T00:35:30.563777935Z",
+            "agents_to": "2026-11-18T00:36:50.563777935Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 1.000094327,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 1292
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:34:19.119780783Z",
+            "to": "2026-11-18T00:35:30.563777935Z",
+            "ack": 71,
+            "refused": 644,
+            "unknown": 0,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 0,
+            "recorded": 1738
+          },
+          "writes_error": null,
+          "node_measures": {
+            "nodes_written": 1,
+            "failover_count": 0,
+            "agent_watchdog_restart": 1,
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Inter-site partition",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "failover_count",
+        "nodes_written",
+        "writes",
+        "rto_ms",
+        "divergence"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 20,
+          "refused": 9,
+          "unknown": 34,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 34,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 28.999998974,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 68.999915137,
+          "new_agent_ids": []
+        },
+        "failover_count": 0,
+        "nodes_written": 1,
+        "divergence": 0
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:36:59.651853735Z",
+          "t1": "2026-11-18T00:38:01.302131923Z",
+          "t_end": "2026-11-18T00:38:16.164109424Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T00:36:59.651853735Z",
+            "to": "2026-11-18T00:38:11.302131923Z",
+            "samples": 716,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:36:59.651853735Z",
+            "to": "2026-11-18T00:38:11.302131923Z",
+            "agents_to": "2026-11-18T00:39:31.302131923Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 28.999998974,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 68.999915137,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 1453
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:36:59.651853735Z",
+            "to": "2026-11-18T00:38:11.302131923Z",
+            "ack": 20,
+            "refused": 9,
+            "unknown": 34,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 34,
+            "unknown_absent": 0,
+            "recorded": 1899
+          },
+          "writes_error": null,
+          "node_measures": {
+            "failover_count": 0,
+            "nodes_written": 1,
+            "divergence": 0,
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Loss of the service address",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "alerts_induced"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 6800,
+          "p50": 6800,
+          "max": 6800
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 19,
+          "refused": 88,
+          "unknown": 4,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 4
+        },
+        "telemetry_gap_s": 9.001778616,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:39:40.634432139Z",
+          "t1": "2026-11-18T00:39:49.328218512Z",
+          "t_end": "2026-11-18T00:39:54.738674637Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 6800,
+          "availability": {
+            "from": "2026-11-18T00:39:40.634432139Z",
+            "to": "2026-11-18T00:39:59.328218512Z",
+            "samples": 187,
+            "failed": 68,
+            "rto_ms": 6800,
+            "outage_start": "2026-11-18T00:39:41.425704837Z",
+            "outage_end": "2026-11-18T00:39:48.225962343Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:39:40.634432139Z",
+            "to": "2026-11-18T00:39:59.328218512Z",
+            "agents_to": "2026-11-18T00:41:19.328218512Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 9.001778616,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 1557
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:39:40.634432139Z",
+            "to": "2026-11-18T00:39:59.328218512Z",
+            "ack": 19,
+            "refused": 88,
+            "unknown": 4,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 4,
+            "recorded": 2008
+          },
+          "writes_error": null,
+          "node_measures": null,
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Application crash",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "alerts_induced",
+        "local_restarts"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 1199,
+          "p50": 1199,
+          "max": 1199
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 71,
+          "refused": 59,
+          "unknown": 0,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 3.000014735,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 1.999985734,
+          "new_agent_ids": []
+        },
+        "local_restarts": {
+          "repetitions": 1,
+          "resource": "app",
+          "limit": 2,
+          "count_min": 1,
+          "count_max": 1,
+          "failovers": 0,
+          "failover_expected": false
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:41:28.702127014Z",
+          "t1": "2026-11-18T00:41:32.509760109Z",
+          "t_end": "2026-11-18T00:41:37.812061430Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 1199,
+          "availability": {
+            "from": "2026-11-18T00:41:28.702127014Z",
+            "to": "2026-11-18T00:41:42.509760109Z",
+            "samples": 138,
+            "failed": 12,
+            "rto_ms": 1199,
+            "outage_start": "2026-11-18T00:41:29.525982689Z",
+            "outage_end": "2026-11-18T00:41:30.725593951Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:41:28.702127014Z",
+            "to": "2026-11-18T00:41:42.509760109Z",
+            "agents_to": "2026-11-18T00:43:02.509760109Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 3.000014735,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 1.999985734,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 1660
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:41:28.702127014Z",
+            "to": "2026-11-18T00:41:42.509760109Z",
+            "ack": 71,
+            "refused": 59,
+            "unknown": 0,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 0,
+            "recorded": 2169
+          },
+          "writes_error": null,
+          "node_measures": {
+            "local_restarts": {
+              "resource": "app",
+              "node": "site-a",
+              "limit": 2,
+              "failover_expected": false,
+              "count": 1,
+              "failover": false
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Application freeze",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "detection_delay_s",
+        "alerts_induced"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 27899,
+          "p50": 27899,
+          "max": 27899
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 73,
+          "refused": 61,
+          "unknown": 14,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 14
+        },
+        "telemetry_gap_s": 29.000046222,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "detection_delay_s": 12.534
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:43:12.319461268Z",
+          "t1": "2026-11-18T00:43:43.295722532Z",
+          "t_end": "2026-11-18T00:43:48.885824897Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 27899,
+          "availability": {
+            "from": "2026-11-18T00:43:12.319461268Z",
+            "to": "2026-11-18T00:43:53.295722532Z",
+            "samples": 410,
+            "failed": 279,
+            "rto_ms": 27899,
+            "outage_start": "2026-11-18T00:43:13.126397085Z",
+            "outage_end": "2026-11-18T00:43:41.025611656Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:43:12.319461268Z",
+            "to": "2026-11-18T00:43:53.295722532Z",
+            "agents_to": "2026-11-18T00:45:13.295722532Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 29.000046222,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 1778
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:43:12.319461268Z",
+            "to": "2026-11-18T00:43:53.295722532Z",
+            "ack": 73,
+            "refused": 61,
+            "unknown": 14,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 14,
+            "recorded": 2332
+          },
+          "writes_error": null,
+          "node_measures": {
+            "detection_delay_s": 12.534,
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "Full volume",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "writes",
+        "inventory",
+        "failover_count"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 42,
+          "refused": 372,
+          "unknown": 0,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 1.000114614,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "failover_count": 0,
+        "inventory": {
+          "repetitions": 1,
+          "pass": 1,
+          "not_measured": 0,
+          "outside_volume": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:45:23.877138687Z",
+          "t1": "2026-11-18T00:45:55.333454974Z",
+          "t_end": "2026-11-18T00:46:00.917430153Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T00:45:23.877138687Z",
+            "to": "2026-11-18T00:46:05.333454974Z",
+            "samples": 415,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:45:23.877138687Z",
+            "to": "2026-11-18T00:46:05.333454974Z",
+            "agents_to": "2026-11-18T00:47:25.333454974Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 1.000114614,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 1910
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:45:23.877138687Z",
+            "to": "2026-11-18T00:46:05.333454974Z",
+            "ack": 42,
+            "refused": 372,
+            "unknown": 0,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 0,
+            "recorded": 2463
+          },
+          "writes_error": null,
+          "node_measures": {
+            "failover_count": 0,
+            "errors": {}
+          },
+          "inventory": {
+            "verdict": "pass",
+            "outside_volume": [],
+            "written": {},
+            "reasons": []
+          },
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "Loss of the PostgreSQL primary",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "local_restarts",
+        "primary_count"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 25,
+          "refused": 219,
+          "unknown": 1,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 1,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 8.792901145,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "local_restarts": {
+          "repetitions": 1,
+          "resource": "postgres",
+          "limit": 2,
+          "count_min": 1,
+          "count_max": 1,
+          "failovers": 0,
+          "failover_expected": false
+        },
+        "primary_count": {
+          "min": 1,
+          "max": 1,
+          "two_primaries": 0
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:47:35.213955264Z",
+          "t1": "2026-11-18T00:47:51.715869217Z",
+          "t_end": "2026-11-18T00:47:57.200245659Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T00:47:35.213955264Z",
+            "to": "2026-11-18T00:48:01.715869217Z",
+            "samples": 265,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:47:35.213955264Z",
+            "to": "2026-11-18T00:48:01.715869217Z",
+            "agents_to": "2026-11-18T00:49:21.715869217Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 8.792901145,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 2026
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:47:35.213955264Z",
+            "to": "2026-11-18T00:48:01.715869217Z",
+            "ack": 25,
+            "refused": 219,
+            "unknown": 1,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 1,
+            "unknown_absent": 0,
+            "recorded": 2579
+          },
+          "writes_error": null,
+          "node_measures": {
+            "local_restarts": {
+              "resource": "postgres",
+              "node": "site-a",
+              "limit": 2,
+              "failover_expected": false,
+              "count": 1,
+              "failover": false
+            },
+            "primary_count": {
+              "count": 1,
+              "nodes": [
+                "site-a"
+              ],
+              "two_primaries": 0
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "Degraded WAN",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "failover_count",
+        "rto_ms",
+        "alerts_induced"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 134,
+          "refused": 398,
+          "unknown": 0,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 1.3541690929999999,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "failover_count": 0
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:49:30.717383668Z",
+          "t1": "2026-11-18T00:51:34.276894581Z",
+          "t_end": "2026-11-18T00:51:43.966847168Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T00:49:30.717383668Z",
+            "to": "2026-11-18T00:51:44.276894581Z",
+            "samples": 1334,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:49:30.717383668Z",
+            "to": "2026-11-18T00:51:44.276894581Z",
+            "agents_to": "2026-11-18T00:53:04.276894581Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 1.3541690929999999,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 2249
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:49:30.717383668Z",
+            "to": "2026-11-18T00:51:44.276894581Z",
+            "ack": 134,
+            "refused": 398,
+            "unknown": 0,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 0,
+            "recorded": 2803
+          },
+          "writes_error": null,
+          "node_measures": {
+            "failover_count": 0,
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "name": "Forced split-brain",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "nodes_written",
+        "writes",
+        "divergence",
+        "crash_confirmed"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 13399,
+          "p50": 13399,
+          "max": 13399
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 76,
+          "refused": 135,
+          "unknown": 13,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 13
+        },
+        "telemetry_gap_s": 15.999982071,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 2,
+          "reconnected": 2,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 4.999951059,
+          "new_agent_ids": []
+        },
+        "crash_confirmed": {
+          "repetitions": 1,
+          "confirmed": 1,
+          "crashed": [
+            "site-a"
+          ],
+          "started_before_crash": []
+        },
+        "nodes_written": 1,
+        "divergence": 0
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:53:14.500773958Z",
+          "t1": "2026-11-18T00:53:52.497413534Z",
+          "t_end": "2026-11-18T00:54:34.597056076Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 13399,
+          "availability": {
+            "from": "2026-11-18T00:53:14.500773958Z",
+            "to": "2026-11-18T00:54:02.497413534Z",
+            "samples": 480,
+            "failed": 134,
+            "rto_ms": 13399,
+            "outage_start": "2026-11-18T00:53:33.726452652Z",
+            "outage_end": "2026-11-18T00:53:47.126014656Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:53:14.500773958Z",
+            "to": "2026-11-18T00:54:02.497413534Z",
+            "agents_to": "2026-11-18T00:55:22.497413534Z",
+            "faulted_hosts": [
+              "site-a"
+            ],
+            "faulted_agent_ids": [
+              "d1237e4d-8aa3-4aeb-ebe8-51c761e2294d"
+            ],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 15.999982071,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-b"
+              ],
+              "reconnected": 2,
+              "missing": [],
+              "max_reconnect_s": 4.999951059,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 2383
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:53:14.500773958Z",
+            "to": "2026-11-18T00:54:02.497413534Z",
+            "ack": 76,
+            "refused": 135,
+            "unknown": 13,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 13,
+            "recorded": 2968
+          },
+          "writes_error": null,
+          "node_measures": {
+            "nodes_written": 1,
+            "divergence": 0,
+            "crash_confirmed": {
+              "crashed": [
+                "site-a"
+              ],
+              "started_before_crash": [],
+              "confirmed": true
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [
+            "site-a"
+          ],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "name": "Standby absent while writes continue",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "sync_standby",
+        "loss_window"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 27,
+          "refused": 84,
+          "unknown": 15,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 15,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 1.000414412,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 1.000046361,
+          "new_agent_ids": []
+        },
+        "sync_standby": "block",
+        "loss_window": {
+          "repetitions": 1,
+          "opened": 0,
+          "max_duration_s": null
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:55:32.566055098Z",
+          "t1": "2026-11-18T00:56:04.483984770Z",
+          "t_end": "2026-11-18T00:56:10.337400759Z",
+          "holder_t0": "site-b",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T00:55:32.566055098Z",
+            "to": "2026-11-18T00:56:14.48398477Z",
+            "samples": 419,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:55:32.566055098Z",
+            "to": "2026-11-18T00:56:14.48398477Z",
+            "agents_to": "2026-11-18T00:57:34.48398477Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 1.000414412,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 1.000046361,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 2515
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:55:32.566055098Z",
+            "to": "2026-11-18T00:56:14.48398477Z",
+            "ack": 27,
+            "refused": 84,
+            "unknown": 15,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 15,
+            "unknown_absent": 0,
+            "recorded": 3100
+          },
+          "writes_error": null,
+          "node_measures": {
+            "sync_standby": "block",
+            "loss_window": {
+              "conduct": "block",
+              "opened": false,
+              "closed": false,
+              "duration_s": null,
+              "reasons": []
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "name": "Former primary returns and is rebuilt as standby",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "primary_count",
+        "former_primary_rebuild",
+        "identities"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 28600,
+          "p50": 28600,
+          "max": 28600
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 81,
+          "refused": 180,
+          "unknown": 12,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 12
+        },
+        "telemetry_gap_s": 30.999948309,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 2,
+          "reconnected": 2,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 4.9999028039999995,
+          "new_agent_ids": []
+        },
+        "primary_count": {
+          "min": 1,
+          "max": 1,
+          "two_primaries": 0
+        },
+        "former_primary_rebuild": {
+          "repetitions": 1,
+          "rebuilt": 1,
+          "methods": [
+            "rewind"
+          ],
+          "max_duration_s": 4.171,
+          "primary_started_before_rebuild": 0
+        },
+        "identities": {
+          "repetitions": 1,
+          "unchanged": 1,
+          "changed": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T00:57:44.308726492Z",
+          "t1": "2026-11-18T00:58:25.290623176Z",
+          "t_end": "2026-11-18T00:58:58.356438477Z",
+          "holder_t0": "site-b",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 28600,
+          "availability": {
+            "from": "2026-11-18T00:57:44.308726492Z",
+            "to": "2026-11-18T00:58:35.290623176Z",
+            "samples": 510,
+            "failed": 286,
+            "rto_ms": 28600,
+            "outage_start": "2026-11-18T00:57:45.125638049Z",
+            "outage_end": "2026-11-18T00:58:13.725737759Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T00:57:44.308726492Z",
+            "to": "2026-11-18T00:58:35.290623176Z",
+            "agents_to": "2026-11-18T00:59:55.290623176Z",
+            "faulted_hosts": [
+              "site-b"
+            ],
+            "faulted_agent_ids": [
+              "e4f390c9-c0ae-c812-f565-5f9f9e2cda2b"
+            ],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 30.999948309,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a"
+              ],
+              "reconnected": 2,
+              "missing": [],
+              "max_reconnect_s": 4.9999028039999995,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 2644
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T00:57:44.308726492Z",
+            "to": "2026-11-18T00:58:35.290623176Z",
+            "ack": 81,
+            "refused": 180,
+            "unknown": 12,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 12,
+            "recorded": 3272
+          },
+          "writes_error": null,
+          "node_measures": {
+            "primary_count": {
+              "count": 1,
+              "nodes": [
+                "site-a"
+              ],
+              "two_primaries": 0
+            },
+            "former_primary_rebuild": {
+              "node": "site-b",
+              "rebuilt": true,
+              "method": "rewind",
+              "duration_s": 4.171,
+              "primary_started_before_rebuild": false
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": {
+            "before": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "after": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "changed": []
+          },
+          "identities_error": null,
+          "faulted_hosts": [
+            "site-b"
+          ],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "name": "Write-ahead log retention exhausted",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "former_primary_rebuild"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 13,
+          "refused": 20,
+          "unknown": 9,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 9,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 1.000092793,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "former_primary_rebuild": {
+          "repetitions": 1,
+          "rebuilt": 1,
+          "methods": [
+            "basebackup"
+          ],
+          "max_duration_s": 2.772,
+          "primary_started_before_rebuild": 0
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T01:00:05.782710432Z",
+          "t1": "2026-11-18T01:00:18.044339337Z",
+          "t_end": "2026-11-18T01:00:34.418669678Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T01:00:05.782710432Z",
+            "to": "2026-11-18T01:00:28.044339337Z",
+            "samples": 223,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T01:00:05.782710432Z",
+            "to": "2026-11-18T01:00:28.044339337Z",
+            "agents_to": "2026-11-18T01:01:48.044339337Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 1.000092793,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 2757
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T01:00:05.782710432Z",
+            "to": "2026-11-18T01:00:28.044339337Z",
+            "ack": 13,
+            "refused": 20,
+            "unknown": 9,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 9,
+            "unknown_absent": 0,
+            "recorded": 3385
+          },
+          "writes_error": null,
+          "node_measures": {
+            "former_primary_rebuild": {
+              "node": "site-b",
+              "rebuilt": true,
+              "method": "basebackup",
+              "duration_s": 2.772,
+              "primary_started_before_rebuild": false
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "name": "Forced promotion",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "local_restarts",
+        "primary_count",
+        "former_primary_rebuild",
+        "identities"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 10699,
+          "p50": 10699,
+          "max": 10699
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 73,
+          "refused": 201,
+          "unknown": 5,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 5
+        },
+        "telemetry_gap_s": 29.999959425,
+        "telemetry_samples_lost": 1,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 4.999986599,
+          "new_agent_ids": []
+        },
+        "local_restarts": {
+          "repetitions": 1,
+          "resource": "postgres",
+          "limit": 2,
+          "count_min": 2,
+          "count_max": 2,
+          "failovers": 1,
+          "failover_expected": true
+        },
+        "primary_count": {
+          "min": 1,
+          "max": 1,
+          "two_primaries": 0
+        },
+        "former_primary_rebuild": {
+          "repetitions": 1,
+          "rebuilt": 1,
+          "methods": [
+            "rewind"
+          ],
+          "max_duration_s": 3.312,
+          "primary_started_before_rebuild": 0
+        },
+        "identities": {
+          "repetitions": 1,
+          "unchanged": 1,
+          "changed": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T01:01:58.216901616Z",
+          "t1": "2026-11-18T01:02:26.512472934Z",
+          "t_end": "2026-11-18T01:02:43.199386373Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 10699,
+          "availability": {
+            "from": "2026-11-18T01:01:58.216901616Z",
+            "to": "2026-11-18T01:02:36.512472934Z",
+            "samples": 383,
+            "failed": 116,
+            "rto_ms": 10699,
+            "outage_start": "2026-11-18T01:02:12.126521017Z",
+            "outage_end": "2026-11-18T01:02:22.82615066Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T01:01:58.216901616Z",
+            "to": "2026-11-18T01:02:36.512472934Z",
+            "agents_to": "2026-11-18T01:03:56.512472934Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 29.999959425,
+            "telemetry_samples_lost": 1,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 4.999986599,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 2880
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T01:01:58.216901616Z",
+            "to": "2026-11-18T01:02:36.512472934Z",
+            "ack": 73,
+            "refused": 201,
+            "unknown": 5,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 5,
+            "recorded": 3548
+          },
+          "writes_error": null,
+          "node_measures": {
+            "local_restarts": {
+              "resource": "postgres",
+              "node": "site-a",
+              "limit": 2,
+              "failover_expected": true,
+              "count": 2,
+              "failover": true
+            },
+            "primary_count": {
+              "count": 1,
+              "nodes": [
+                "site-b"
+              ],
+              "two_primaries": 0
+            },
+            "former_primary_rebuild": {
+              "node": "site-a",
+              "rebuilt": true,
+              "method": "rewind",
+              "duration_s": 3.312,
+              "primary_started_before_rebuild": false
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": {
+            "before": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "after": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "changed": []
+          },
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "name": "Full giveback to the preferred node",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "primary_count",
+        "former_primary_rebuild",
+        "identities"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 5700,
+          "p50": 5700,
+          "max": 5700
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 74,
+          "refused": 83,
+          "unknown": 3,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 3
+        },
+        "telemetry_gap_s": 10.000024401,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 2.999963407,
+          "new_agent_ids": []
+        },
+        "primary_count": {
+          "min": 1,
+          "max": 1,
+          "two_primaries": 0
+        },
+        "former_primary_rebuild": {
+          "repetitions": 1,
+          "rebuilt": 1,
+          "methods": [
+            "rewind"
+          ],
+          "max_duration_s": 2.267,
+          "primary_started_before_rebuild": 0
+        },
+        "identities": {
+          "repetitions": 1,
+          "unchanged": 1,
+          "changed": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T01:04:33.707262197Z",
+          "t1": "2026-11-18T01:04:45.443985726Z",
+          "t_end": "2026-11-18T01:05:39.111631481Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 5700,
+          "availability": {
+            "from": "2026-11-18T01:04:33.707262197Z",
+            "to": "2026-11-18T01:04:55.443985726Z",
+            "samples": 218,
+            "failed": 65,
+            "rto_ms": 5700,
+            "outage_start": "2026-11-18T01:04:35.92598264Z",
+            "outage_end": "2026-11-18T01:04:41.626500125Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T01:04:33.707262197Z",
+            "to": "2026-11-18T01:04:55.443985726Z",
+            "agents_to": "2026-11-18T01:06:15.443985726Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 10.000024401,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 2.999963407,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 3013
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T01:04:33.707262197Z",
+            "to": "2026-11-18T01:04:55.443985726Z",
+            "ack": 74,
+            "refused": 83,
+            "unknown": 3,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 3,
+            "recorded": 3844
+          },
+          "writes_error": null,
+          "node_measures": {
+            "primary_count": {
+              "count": 1,
+              "nodes": [
+                "site-a"
+              ],
+              "two_primaries": 0
+            },
+            "former_primary_rebuild": {
+              "node": "site-b",
+              "rebuilt": true,
+              "method": "rewind",
+              "duration_s": 2.267,
+              "primary_started_before_rebuild": false
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": {
+            "before": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "after": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "changed": []
+          },
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "name": "SQLite journal recovery after crash",
+      "verdict": "not_applicable",
+      "reason": "no SQLite database in this mode",
+      "repetitions": 0,
+      "measures": null,
+      "runs": []
+    },
+    {
+      "id": 21,
+      "name": "Volume resynchronisation when the node returns",
+      "verdict": "not_applicable",
+      "reason": "no replicated volume in this mode; the returning node is rebuilt as a standby in scenario 16",
+      "repetitions": 0,
+      "measures": null,
+      "runs": []
+    },
+    {
+      "id": 22,
+      "name": "Storage split-brain and its manual resolution",
+      "verdict": "not_applicable",
+      "reason": "no replicated volume in this mode; a PostgreSQL split brain is scenario 12",
+      "repetitions": 0,
+      "measures": null,
+      "runs": []
+    },
+    {
+      "id": 23,
+      "name": "Freeze of the active node",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "nodes_written",
+        "alerts_induced",
+        "fencing_outcome",
+        "primary_count",
+        "former_primary_rebuild",
+        "identities"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 31099,
+          "p50": 31099,
+          "max": 31099
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 76,
+          "refused": 115,
+          "unknown": 14,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 14
+        },
+        "telemetry_gap_s": 32.000076067,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 2,
+          "reconnected": 2,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 3.999877064,
+          "new_agent_ids": []
+        },
+        "fencing_outcome": {
+          "repetitions": 1,
+          "fenced": [
+            "site-a"
+          ],
+          "failed": [],
+          "holder_fenced": 1,
+          "started_elsewhere_before_fence": 0
+        },
+        "primary_count": {
+          "min": 1,
+          "max": 1,
+          "two_primaries": 0
+        },
+        "former_primary_rebuild": {
+          "repetitions": 1,
+          "rebuilt": 1,
+          "methods": [
+            "rewind"
+          ],
+          "max_duration_s": 3.628,
+          "primary_started_before_rebuild": 0
+        },
+        "nodes_written": 1,
+        "identities": {
+          "repetitions": 1,
+          "unchanged": 1,
+          "changed": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T01:06:25.439677597Z",
+          "t1": "2026-11-18T01:07:02.547694355Z",
+          "t_end": "2026-11-18T01:07:40.569148896Z",
+          "holder_t0": "site-a",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 31099,
+          "availability": {
+            "from": "2026-11-18T01:06:25.439677597Z",
+            "to": "2026-11-18T01:07:12.547694355Z",
+            "samples": 471,
+            "failed": 311,
+            "rto_ms": 31099,
+            "outage_start": "2026-11-18T01:06:26.12638545Z",
+            "outage_end": "2026-11-18T01:06:57.2261122Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T01:06:25.439677597Z",
+            "to": "2026-11-18T01:07:12.547694355Z",
+            "agents_to": "2026-11-18T01:08:32.547694355Z",
+            "faulted_hosts": [
+              "site-a"
+            ],
+            "faulted_agent_ids": [
+              "d1237e4d-8aa3-4aeb-ebe8-51c761e2294d"
+            ],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 32.000076067,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-b"
+              ],
+              "reconnected": 2,
+              "missing": [],
+              "max_reconnect_s": 3.999877064,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 3137
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T01:06:25.439677597Z",
+            "to": "2026-11-18T01:07:12.547694355Z",
+            "ack": 76,
+            "refused": 115,
+            "unknown": 14,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 14,
+            "recorded": 4009
+          },
+          "writes_error": null,
+          "node_measures": {
+            "nodes_written": 1,
+            "fencing_outcome": {
+              "holder": "site-a",
+              "fenced": [
+                "site-a"
+              ],
+              "failed": [],
+              "started_elsewhere": true,
+              "started_elsewhere_before_fence": false
+            },
+            "primary_count": {
+              "count": 1,
+              "nodes": [
+                "site-b"
+              ],
+              "two_primaries": 0
+            },
+            "former_primary_rebuild": {
+              "node": "site-a",
+              "rebuilt": true,
+              "method": "rewind",
+              "duration_s": 3.628,
+              "primary_started_before_rebuild": false
+            },
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": {
+            "before": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "after": {
+              "instance_id": "81927345-fc98-4afc-bc53-e03b8a64709d",
+              "public_key": "04ccbec5a9b106fa717d53b126a188998b4de730aeb949564163048f9cf4d8bd",
+              "licence": {
+                "status": "active",
+                "edition": "pro",
+                "plan": "pro",
+                "expires_at": "2026-12-31T20:25:31Z",
+                "updates_until": ""
+              }
+            },
+            "changed": []
+          },
+          "identities_error": null,
+          "faulted_hosts": [
+            "site-a"
+          ],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "name": "Relay down, then inter-site partition",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "nodes_written",
+        "writes",
+        "rto_ms",
+        "divergence"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 42,
+          "refused": 54,
+          "unknown": 32,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 32,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 20.000017949,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 2,
+          "reconnected": 2,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 30.999972325,
+          "new_agent_ids": []
+        },
+        "nodes_written": 1,
+        "divergence": 0
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T01:08:42.808431910Z",
+          "t1": "2026-11-18T01:09:46.628975719Z",
+          "t_end": "2026-11-18T01:10:02.949412249Z",
+          "holder_t0": "site-b",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T01:08:42.80843191Z",
+            "to": "2026-11-18T01:09:56.628975719Z",
+            "samples": 739,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T01:08:42.80843191Z",
+            "to": "2026-11-18T01:09:56.628975719Z",
+            "agents_to": "2026-11-18T01:11:16.628975719Z",
+            "faulted_hosts": [
+              "site-a"
+            ],
+            "faulted_agent_ids": [
+              "d1237e4d-8aa3-4aeb-ebe8-51c761e2294d"
+            ],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 20.000017949,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-b"
+              ],
+              "reconnected": 2,
+              "missing": [],
+              "max_reconnect_s": 30.999972325,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 3302
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T01:08:42.80843191Z",
+            "to": "2026-11-18T01:09:56.628975719Z",
+            "ack": 42,
+            "refused": 54,
+            "unknown": 32,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 32,
+            "unknown_absent": 0,
+            "recorded": 4174
+          },
+          "writes_error": null,
+          "node_measures": {
+            "nodes_written": 1,
+            "divergence": 0,
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [
+            "site-a"
+          ],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "name": "Third site unreachable",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "failover_count",
+        "rto_ms",
+        "writes",
+        "nodes_written"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 102,
+          "refused": 911,
+          "unknown": 0,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 1.00008903,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "failover_count": 0,
+        "nodes_written": 1
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T01:11:27.274787986Z",
+          "t1": "2026-11-18T01:12:58.785875841Z",
+          "t_end": "2026-11-18T01:13:13.838140771Z",
+          "holder_t0": "site-b",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 0,
+          "availability": {
+            "from": "2026-11-18T01:11:27.274787986Z",
+            "to": "2026-11-18T01:13:08.785875841Z",
+            "samples": 1014,
+            "failed": 0,
+            "rto_ms": 0,
+            "outage_start": "",
+            "outage_end": "",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T01:11:27.274787986Z",
+            "to": "2026-11-18T01:13:08.785875841Z",
+            "agents_to": "2026-11-18T01:14:28.785875841Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 1.00008903,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 3493
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T01:11:27.274787986Z",
+            "to": "2026-11-18T01:13:08.785875841Z",
+            "ack": 102,
+            "refused": 911,
+            "unknown": 0,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 0,
+            "recorded": 4365
+          },
+          "writes_error": null,
+          "node_measures": {
+            "failover_count": 0,
+            "nodes_written": 1,
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "name": "Storage unreachable while the process lives",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "rto_ms",
+        "writes",
+        "failover_count"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 2999,
+          "p50": 2999,
+          "max": 2999
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 130,
+          "refused": 966,
+          "unknown": 10,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 1,
+          "unknown_absent": 9
+        },
+        "telemetry_gap_s": 21.999916963,
+        "telemetry_samples_lost": 2,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "failover_count": 0
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T01:14:38.850245241Z",
+          "t1": "2026-11-18T01:16:40.260995071Z",
+          "t_end": "2026-11-18T01:16:45.832788183Z",
+          "holder_t0": "site-b",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 2999,
+          "availability": {
+            "from": "2026-11-18T01:14:38.850245241Z",
+            "to": "2026-11-18T01:16:50.260995071Z",
+            "samples": 1314,
+            "failed": 30,
+            "rto_ms": 2999,
+            "outage_start": "2026-11-18T01:14:47.226346976Z",
+            "outage_end": "2026-11-18T01:14:50.226244943Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T01:14:38.850245241Z",
+            "to": "2026-11-18T01:16:50.260995071Z",
+            "agents_to": "2026-11-18T01:18:10.260995071Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 21.999916963,
+            "telemetry_samples_lost": 2,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 0,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 3706
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T01:14:38.850245241Z",
+            "to": "2026-11-18T01:16:50.260995071Z",
+            "ack": 130,
+            "refused": 966,
+            "unknown": 10,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 1,
+            "unknown_absent": 9,
+            "recorded": 4587
+          },
+          "writes_error": null,
+          "node_measures": {
+            "failover_count": 0,
+            "errors": {}
+          },
+          "inventory": null,
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "name": "The service refuses a missing or empty data set",
+      "verdict": "pass",
+      "repetitions": 1,
+      "measures_declared": [
+        "failover_count",
+        "inventory"
+      ],
+      "not_measured": [],
+      "measures": {
+        "rto_ms": {
+          "min": 3800,
+          "p50": 3800,
+          "max": 3800
+        },
+        "writes": {
+          "repetitions": 1,
+          "ack": 69,
+          "refused": 69,
+          "unknown": 0,
+          "lost": 0,
+          "max_lost": 0,
+          "unrecorded": 0,
+          "unknown_present": 0,
+          "unknown_absent": 0
+        },
+        "telemetry_gap_s": 8.99997783,
+        "telemetry_samples_lost": 0,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "agents": {
+          "repetitions": 1,
+          "expected": 3,
+          "reconnected": 3,
+          "missing": 0,
+          "missing_hosts": [],
+          "max_reconnect_s": 3.9999944320000003,
+          "new_agent_ids": []
+        },
+        "failover_count": 0,
+        "inventory": {
+          "repetitions": 1,
+          "pass": 1,
+          "not_measured": 0,
+          "outside_volume": []
+        }
+      },
+      "runs": [
+        {
+          "repetition": 1,
+          "t0": "2026-11-18T01:18:20.733058579Z",
+          "t1": "2026-11-18T01:18:24.477027807Z",
+          "t_end": "2026-11-18T01:18:31.913399587Z",
+          "holder_t0": "site-b",
+          "injection_rc": 0,
+          "verify_ok": true,
+          "repair_rc": 0,
+          "holders": 1,
+          "rto_ms": 3800,
+          "availability": {
+            "from": "2026-11-18T01:18:20.733058579Z",
+            "to": "2026-11-18T01:18:34.477027807Z",
+            "samples": 137,
+            "failed": 38,
+            "rto_ms": 3800,
+            "outage_start": "2026-11-18T01:18:21.926269176Z",
+            "outage_end": "2026-11-18T01:18:25.726430021Z",
+            "recovered": true
+          },
+          "availability_error": null,
+          "observer": {
+            "from": "2026-11-18T01:18:20.733058579Z",
+            "to": "2026-11-18T01:18:34.477027807Z",
+            "agents_to": "2026-11-18T01:19:54.477027807Z",
+            "faulted_hosts": [],
+            "faulted_agent_ids": [],
+            "container": "1f9f3b87-9e3d-5e82-84b9-2bd1e6d46633",
+            "telemetry_gap_s": 8.99997783,
+            "telemetry_samples_lost": 0,
+            "alerts_induced": {
+              "agent_offline": 0,
+              "heartbeat_overdue": 0,
+              "endpoint_down": 0,
+              "other": 0
+            },
+            "alerts_induced_ids": [],
+            "agents": {
+              "expected": [
+                "probe",
+                "site-a",
+                "site-b"
+              ],
+              "reconnected": 3,
+              "missing": [],
+              "max_reconnect_s": 3.9999944320000003,
+              "new_agent_ids": []
+            },
+            "errors": {},
+            "observations": 3810
+          },
+          "observer_error": null,
+          "writes": {
+            "from": "2026-11-18T01:18:20.733058579Z",
+            "to": "2026-11-18T01:18:34.477027807Z",
+            "ack": 69,
+            "refused": 69,
+            "unknown": 0,
+            "lost": 0,
+            "lost_seqs": [],
+            "unrecorded": 0,
+            "unknown_present": 0,
+            "unknown_absent": 0,
+            "recorded": 4747
+          },
+          "writes_error": null,
+          "node_measures": {
+            "failover_count": 0,
+            "errors": {}
+          },
+          "inventory": {
+            "verdict": "pass",
+            "outside_volume": [],
+            "written": {
+              "site-b": [
+                "/var/lib/maintenant",
+                "/var/lib/maintenant/.maintenant-license",
+                "/var/lib/maintenant/.maintenant-write-probe-1139293805",
+                "/var/lib/maintenant/.maintenant-write-probe-3956422050",
+                "/var/lib/maintenant/shm"
+              ]
+            },
+            "reasons": []
+          },
+          "identities": null,
+          "identities_error": null,
+          "faulted_hosts": [],
+          "server_log": [],
+          "verdict": "pass",
+          "reasons": []
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "scenarios": 25,
+    "pass": 22,
+    "fail": 0,
+    "not_applicable": 3
+  }
+}

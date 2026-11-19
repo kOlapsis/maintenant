@@ -3,6 +3,11 @@
 One directory per run, versioned in the repository. A run report is the evidence: without
 it, nothing about RTO or RPO is proven (FR-050).
 
+Only the latest complete run of each mode is kept. A `run-all` that plays every scenario
+without stopping removes the earlier reports of its mode, whatever their verdict; a run
+limited by `--scenario`, or stopped because the bench did not return to green, removes
+nothing and stays local until the next complete run of its mode replaces it.
+
 ## Naming
 
 ```text
