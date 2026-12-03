@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22-bookworm-slim AS spa-builder
+FROM node:25-bookworm-slim AS spa-builder
 WORKDIR /src/frontend
 
 COPY frontend/package.json frontend/package-lock.json ./
