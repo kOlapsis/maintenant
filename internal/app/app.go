@@ -50,8 +50,9 @@ import (
 
 // App holds all application services and manages their lifecycle.
 type App struct {
-	cfg    Config
-	logger *slog.Logger
+	stateRoot StateRoot
+	cfg       Config
+	logger    *slog.Logger
 
 	// Infrastructure
 	db *store.DB
@@ -196,11 +197,48 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*App, error) {
 	// A configured but unusable external database refuses to start: there is
 	// no silent fallback to the local file (FR-004).
 	ctx := context.Background()
+	root, err := ResolveStateRoot(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cfg.DBPath = root.DBPath
+	a.stateRoot = root
+	if err := prepareStateRoot(root); err != nil {
+		return nil, err
+	}
+
+	// --- License manager ---
+	lm, err := extension.NewEditionSource(extension.SourceConfig{
+		LicenseKey:   cfg.LicenseKey,
+		PublicKeyB64: cfg.PublicKeyB64,
+		DataDir:      root.LicenseDir,
+		Version:      cfg.Version,
+		BuildDate:    cfg.BuildDate,
+		Logger:       logger,
+	})
+	if err != nil {
+		logger.Warn("license manager initialization failed, running as Community Edition", "error", err)
+	} else if lm != nil {
+		lm.Resolve(ctx)
+		a.licenseMgr = lm
+		extension.CurrentEdition = lm.Edition
+	}
+
+	a.cfg = cfg
+	if err := checkRequireStateDir(cfg); err != nil {
+		return nil, err
+	}
+
 	db, err := openStorage(ctx, cfg, logger)
 	if err != nil {
 		return nil, err
 	}
 	a.db = db
+
+	if err := checkRequireExistingData(ctx, cfg, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	if err := store.Migrate(ctx, db, logger); err != nil {
 		_ = db.Close()
@@ -239,12 +277,6 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*App, error) {
 	a.updateStore = updateStore
 	a.agentStore = store.NewAgentStore(db)
 
-	// The mode gate lives in Start(), after the license manager has resolved the
-	// edition. Evaluating it here would read the package default and reject every
-	// edition, Pro included.
-
-	a.wireLicense()
-
 	if err := a.wireRuntime(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -276,9 +308,10 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*App, error) {
 
 	// --- Heartbeat monitoring ---
 	a.heartbeatSvc = heartbeat.NewService(heartbeat.Deps{
-		Store:   hbStore,
-		Logger:  logger,
-		BaseURL: cfg.BaseURL,
+		Store:     hbStore,
+		Logger:    logger,
+		BaseURL:   cfg.BaseURL,
+		StartedAt: a.instanceRecord.StartedAt,
 	})
 	a.outboundSvc = outbound.NewService(outbound.Deps{
 		Store:   store.NewOutboundHeartbeatStore(db),
@@ -489,7 +522,7 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*App, error) {
 	// --- Telemetry (SHM SDK, opt-out via MAINTENANT_DISABLE_TELEMETRY) ---
 	a.telemetrySvc = telemetry.New(telemetry.Config{
 		Disabled:   cfg.DisableTelemetry,
-		DataDir:    filepath.Join(filepath.Dir(cfg.DBPath), "shm"),
+		DataDir:    root.TelemetryDir,
 		AppVersion: cfg.Version,
 	}, telemetry.Deps{
 		Containers:       containerStore,
@@ -520,23 +553,6 @@ func (a *App) wireRateLimiters(clientIP *ratelimit.ClientIPResolver) {
 	a.apiRL = ratelimit.New(50, 200, clientIP)
 	// Status-page subscriptions: five per hour and per address.
 	a.subscribeRL = ratelimit.New(5.0/3600.0, 5, clientIP)
-}
-
-func (a *App) wireLicense() {
-	lm, err := extension.NewEditionSource(extension.SourceConfig{
-		LicenseKey:   a.cfg.LicenseKey,
-		PublicKeyB64: a.cfg.PublicKeyB64,
-		DataDir:      filepath.Dir(a.cfg.DBPath),
-		Version:      a.cfg.Version,
-		BuildDate:    a.cfg.BuildDate,
-		Logger:       a.logger,
-	})
-	if err != nil {
-		a.logger.Warn("license manager initialization failed, running as Community Edition", "error", err)
-	} else if lm != nil {
-		a.licenseMgr = lm
-		extension.CurrentEdition = lm.Edition
-	}
 }
 
 func (a *App) wireRuntime(ctx context.Context) error {
@@ -938,7 +954,7 @@ func (a *App) Start(ctx context.Context) error {
 		a.background.Go(func() { a.escalationRun(ctx) })
 	}
 	// Runs here too so DB-backed monitors are swept even without a container runtime.
-	a.pruneOrphanAlerts(ctx)
+	go a.pruneOrphanAlerts(ctx)
 
 	a.notifier.Start(ctx)
 	a.endpointSvc.Start(ctx)
@@ -1245,8 +1261,7 @@ func (a *App) waitBackground(ctx context.Context) {
 // If the agent is not yet enrolled, a short-lived enrollment token is auto-created.
 // Called only when mode=server, --embedded-agent and the multi-host plan are all active.
 func (a *App) startEmbeddedAgent(ctx context.Context) {
-	dataDir := filepath.Dir(a.cfg.DBPath)
-	agentDataDir := filepath.Join(dataDir, "embedded-agent")
+	agentDataDir := a.stateRoot.EmbeddedAgentDir
 	if err := os.MkdirAll(agentDataDir, 0o700); err != nil {
 		a.logger.Error("embedded agent: failed to create data directory", "err", err)
 		return
@@ -1258,28 +1273,6 @@ func (a *App) startEmbeddedAgent(ctx context.Context) {
 		return
 	}
 
-	var enrollToken string
-	if !id.Registered {
-		cleartext, hash, tokenID, prefix, err := agent.NewToken()
-		if err != nil {
-			a.logger.Error("embedded agent: failed to generate enrollment token", "err", err)
-			return
-		}
-		t := &agent.EnrollmentToken{
-			TokenID:     tokenID,
-			TokenHash:   hash,
-			TokenPrefix: prefix,
-			CreatedAt:   time.Now(),
-			ExpiresAt:   time.Now().Add(5 * time.Minute),
-		}
-		if err := a.agentStore.InsertToken(ctx, t); err != nil {
-			a.logger.Error("embedded agent: failed to create enrollment token", "err", err)
-			return
-		}
-		// Held in memory just long enough to hand to the agent goroutine below.
-		enrollToken = cleartext
-	}
-
 	grpcURL := embeddedAgentURL(a.cfg.MultiHost)
 	var fingerprint string
 	if a.agentSessions != nil {
@@ -1288,7 +1281,6 @@ func (a *App) startEmbeddedAgent(ctx context.Context) {
 	agentCfg := agent.AgentConfig{
 		DataDir:             agentDataDir,
 		ServerURL:           grpcURL,
-		EnrollmentToken:     enrollToken,
 		Label:               "embedded",
 		AgentVersion:        a.cfg.Version,
 		ServerFingerprint:   fingerprint,
@@ -1299,6 +1291,26 @@ func (a *App) startEmbeddedAgent(ctx context.Context) {
 	}
 
 	a.background.Go(func() {
+		if !id.Registered {
+			cleartext, hash, tokenID, prefix, err := agent.NewToken()
+			if err != nil {
+				a.logger.Error("embedded agent: failed to generate enrollment token", "err", err)
+				return
+			}
+			t := &agent.EnrollmentToken{
+				TokenID:     tokenID,
+				TokenHash:   hash,
+				TokenPrefix: prefix,
+				CreatedAt:   time.Now(),
+				ExpiresAt:   time.Now().Add(5 * time.Minute),
+			}
+			if err := a.agentStore.InsertToken(ctx, t); err != nil {
+				a.logger.Error("embedded agent: failed to create enrollment token", "err", err)
+				return
+			}
+			agentCfg.EnrollmentToken = cleartext
+		}
+
 		// Short delay to let the gRPC server open its listener.
 		select {
 		case <-ctx.Done():

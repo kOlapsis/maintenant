@@ -1,0 +1,18 @@
+---
+- name: Find the interface that carries the service network
+  ansible.builtin.set_fact:
+    opensvc_service_interface: "{{ carrier.device | default('') }}"
+    opensvc_service_prefix: "{{ carrier.ipv4.prefix | default('') }}"
+  vars:
+    carrier: >-
+      {{ ansible_facts.interfaces | map('regex_replace', '[-.]', '_')
+         | map('extract', ansible_facts) | selectattr('ipv4', 'defined')
+         | selectattr('ipv4.address', 'equalto', opensvc_service_node_address)
+         | first | default({}) }}
+
+- name: Refuse a node with no interface on the service network
+  ansible.builtin.assert:
+    that: opensvc_service_interface | length > 0
+    fail_msg: >-
+      no interface of {{ inventory_hostname }} holds {{ opensvc_service_node_address }}:
+      the service address would have nowhere to live on this node.

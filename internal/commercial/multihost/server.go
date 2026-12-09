@@ -61,6 +61,18 @@ type Server struct {
 	deps Deps
 }
 
+var (
+	serverKeepalive = keepalive.ServerParameters{
+		MaxConnectionIdle: 5 * time.Minute,
+		Time:              20 * time.Second,
+		Timeout:           10 * time.Second,
+	}
+	serverKeepalivePolicy = keepalive.EnforcementPolicy{
+		MinTime:             10 * time.Second,
+		PermitWithoutStream: true,
+	}
+)
+
 // New creates a Server. Call Start to begin accepting connections.
 func New(deps Deps) *Server {
 	if deps.Sessions != nil && deps.Dispatcher != nil {
@@ -88,13 +100,13 @@ func (s *Server) Start(ctx context.Context, listen string, tlsCfg *tls.Config) e
 	// instead of crashing the process. gRPC does not recover panics by default,
 	// so without this a single malformed request in any handler is a full DoS.
 	opts := []grpc.ServerOption{
+		grpc.KeepaliveParams(serverKeepalive),
+		grpc.KeepaliveEnforcementPolicy(serverKeepalivePolicy),
 		grpc.ChainUnaryInterceptor(recoveryUnaryInterceptor(s.deps.Logger)),
 		grpc.ChainStreamInterceptor(recoveryStreamInterceptor(s.deps.Logger)),
 		grpc.MaxRecvMsgSize(maxRecvMsgSize),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
 		grpc.ConnectionTimeout(connectionTimeout),
-		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: 5 * time.Minute, Time: 60 * time.Second, Timeout: 20 * time.Second}),
-		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 30 * time.Second, PermitWithoutStream: true}),
 		grpc.WaitForHandlers(true),
 	}
 	if s.deps.DemoMode {

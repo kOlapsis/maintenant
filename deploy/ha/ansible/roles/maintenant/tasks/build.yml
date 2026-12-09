@@ -1,0 +1,104 @@
+---
+- name: Build the embedded web interface
+  ansible.builtin.command:
+    argv: [make, frontend]
+    chdir: "{{ maintenant_source_dir }}"
+  delegate_to: localhost
+  run_once: true
+  become: false
+  changed_when: true
+
+- name: Read the source revision
+  ansible.builtin.command:
+    argv: [git, describe, --tags, --always, --dirty]
+    chdir: "{{ maintenant_source_dir }}"
+  register: maintenant_revision
+  delegate_to: localhost
+  run_once: true
+  become: false
+  changed_when: false
+
+- name: Keep the version the binary is built as
+  ansible.builtin.set_fact:
+    maintenant_installed_version: "{{ maintenant_version | default(maintenant_revision.stdout, true) }}"
+  run_once: true
+
+- name: Read the public key of the bench licence, which lab up creates
+  ansible.builtin.shell: openssl pkey -in {{ maintenant_bench_licence_key | quote }} -pubout -outform DER | tail -c 32 | base64
+  register: maintenant_bench_public_key
+  when: maintenant_bench_licence | bool
+  delegate_to: localhost
+  run_once: true
+  become: false
+  changed_when: false
+  failed_when: maintenant_bench_public_key.stdout | length != 44
+
+- name: Create the build directory
+  ansible.builtin.file:
+    path: "{{ maintenant_build_dir }}/gocache"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+# The nodes do not run the controller's libc: the binary is linked statically,
+# exactly as the release builds it.
+- name: Build the product binary
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - -v
+      - "{{ maintenant_source_dir | realpath }}:/src"
+      - -w
+      - /src
+      - -v
+      - "{{ maintenant_build_dir }}:/out"
+      - -e
+      - CGO_ENABLED=1
+      - -e
+      - GOFLAGS=-trimpath
+      - -e
+      - GOCACHE=/out/gocache/build
+      - -e
+      - GOMODCACHE=/out/gocache/mod
+      - -e
+      - "VERSION={{ maintenant_installed_version }}"
+      - -e
+      - LICENSE_PUBLIC_KEY
+      - -e
+      - LICENSE_SERVER
+      - -e
+      - "HOST_UID={{ lookup('ansible.builtin.pipe', 'id -u') }}"
+      - -e
+      - "HOST_GID={{ lookup('ansible.builtin.pipe', 'id -g') }}"
+      - "{{ maintenant_build_image }}"
+      - sh
+      - -euc
+      - |
+        apk add --no-cache gcc musl-dev
+        go build \
+          -tags "netgo osusergo sqlite_omit_load_extension" \
+          -ldflags "-s -w -linkmode external -extldflags -static -X main.version=${VERSION} -X main.publicKeyB64=${LICENSE_PUBLIC_KEY:-}${LICENSE_SERVER:+ -X github.com/kolapsis/maintenant/internal/commercial/license.licenseServerOverride=$LICENSE_SERVER}" \
+          -o /out/maintenant ./cmd/maintenant
+        chown -R "${HOST_UID}:${HOST_GID}" /out/maintenant /out/gocache
+  environment:
+    LICENSE_PUBLIC_KEY: "{{ maintenant_bench_public_key.stdout if maintenant_bench_licence | bool else lookup('ansible.builtin.env', 'LICENSE_PUBLIC_KEY') }}"
+    # Port 9 refuses the connection: the binary keeps the bench licence as a cache it cannot refresh.
+    LICENSE_SERVER: "{{ 'http://127.0.0.1:9' if maintenant_bench_licence | bool else '' }}"
+  delegate_to: localhost
+  run_once: true
+  become: false
+  changed_when: true
+
+- name: Read how the binary is linked
+  ansible.builtin.command:
+    argv: [file, "{{ maintenant_build_dir }}/maintenant"]
+  register: maintenant_link
+  delegate_to: localhost
+  run_once: true
+  become: false
+  changed_when: false
+  failed_when: "'statically linked' not in maintenant_link.stdout"

@@ -56,6 +56,7 @@ type Deps struct {
 	EventCallback  EventCallback  // optional — nil-safe
 	AlertCallback  AlertCallback  // optional — nil-safe
 	BaseURL        string         // optional
+	StartedAt      time.Time      // optional — zero disables the startup grace
 }
 
 // Service orchestrates heartbeat monitoring logic.
@@ -66,6 +67,7 @@ type Service struct {
 	alertCallback  AlertCallback
 	licenseChecker LicenseChecker
 	baseURL        string
+	startedAt      time.Time
 	createMu       sync.Mutex
 	running        sync.WaitGroup
 }
@@ -89,6 +91,7 @@ func NewService(d Deps) *Service {
 		onEvent:        d.EventCallback,
 		alertCallback:  d.AlertCallback,
 		baseURL:        d.BaseURL,
+		startedAt:      d.StartedAt,
 	}
 }
 
@@ -270,14 +273,20 @@ func (s *Service) DeleteHeartbeat(ctx context.Context, id string) error {
 const pingTimeout = 5 * time.Second
 
 func (s *Service) ProcessPing(ctx context.Context, token string, sourceIP, httpMethod string, payload *string, agentID *string) (*Heartbeat, error) {
+	h, _, err := s.RecordPing(ctx, token, sourceIP, httpMethod, payload, agentID)
+	return h, err
+}
+
+// RecordPing processes a success ping and returns the id of the stored ping.
+func (s *Service) RecordPing(ctx context.Context, token string, sourceIP, httpMethod string, payload *string, agentID *string) (*Heartbeat, string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pingTimeout)
 	defer cancel()
 	h, err := s.store.GetHeartbeatByPingToken(ctx, token)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if h == nil {
-		return nil, ErrHeartbeatNotFound
+		return nil, "", ErrHeartbeatNotFound
 	}
 
 	s.logger.Debug("heartbeat: ping received", "heartbeat_id", h.ID, "source_ip", sourceIP)
@@ -291,7 +300,9 @@ func (s *Service) ProcessPing(ctx context.Context, token string, sourceIP, httpM
 	var runDuration *int64
 	var alertState AlertState
 	var recovering bool
+	var before Heartbeat
 	h, previousStatus, _, err := s.commitState(ctx, h, func(h *Heartbeat) (HeartbeatStatus, AlertState, bool) {
+		before = *h
 		deadline := now.Add(time.Duration(h.IntervalSeconds+h.GraceSeconds) * time.Second)
 		h.LastPingAt = &now
 		h.NextDeadlineAt = &deadline
@@ -317,7 +328,7 @@ func (s *Service) ProcessPing(ctx context.Context, token string, sourceIP, httpM
 		return newStatus, alertState, true
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	// Record ping
@@ -329,8 +340,10 @@ func (s *Service) ProcessPing(ctx context.Context, token string, sourceIP, httpM
 		Payload:     storedPayload,
 		Timestamp:   now,
 	}
-	if _, err := s.store.InsertPing(ctx, ping); err != nil {
-		s.logger.Error("insert ping", "heartbeat_id", h.ID, "error", err)
+	pingID, err := s.store.InsertPing(ctx, ping)
+	if err != nil {
+		s.revertPing(ctx, h, newStatus, alertState, now, before)
+		return nil, "", fmt.Errorf("insert ping: %w", err)
 	}
 
 	if runDuration != nil {
@@ -386,7 +399,22 @@ func (s *Service) ProcessPing(ctx context.Context, token string, sourceIP, httpM
 
 	h.Status = newStatus
 	h.AlertState = alertState
-	return h, nil
+	return h, pingID, nil
+}
+
+// revertPing restores the state a success ping committed when its ping row could not be stored, unless something changed it since.
+func (s *Service) revertPing(ctx context.Context, h *Heartbeat, status HeartbeatStatus, alertState AlertState, pingAt time.Time, before Heartbeat) {
+	h.Status, h.AlertState = status, alertState
+	_, _, _, err := s.commitState(ctx, h, func(h *Heartbeat) (HeartbeatStatus, AlertState, bool) {
+		if h.Status != status || h.LastPingAt == nil || !h.LastPingAt.Equal(pingAt) {
+			return "", "", false
+		}
+		*h = before
+		return before.Status, before.AlertState, true
+	})
+	if err != nil {
+		s.logger.Error("revert heartbeat state", "heartbeat_id", h.ID, "error", err)
+	}
 }
 
 func (s *Service) ProcessStartPing(ctx context.Context, token string, sourceIP, httpMethod string) (*Heartbeat, error) {
@@ -413,7 +441,7 @@ func (s *Service) ProcessStartPing(ctx context.Context, token string, sourceIP, 
 		Timestamp:   now,
 	}
 	if _, err := s.store.InsertPing(ctx, ping); err != nil {
-		s.logger.Error("insert start ping", "heartbeat_id", h.ID, "error", err)
+		return nil, fmt.Errorf("insert start ping: %w", err)
 	}
 
 	// Update state
@@ -494,7 +522,7 @@ func (s *Service) ProcessExitCodePing(ctx context.Context, token string, exitCod
 		Timestamp:   now,
 	}
 	if _, err := s.store.InsertPing(ctx, ping); err != nil {
-		s.logger.Error("insert exit code ping", "heartbeat_id", h.ID, "error", err)
+		return nil, fmt.Errorf("insert exit code ping: %w", err)
 	}
 
 	newStatus := StatusUp
@@ -612,6 +640,17 @@ func (s *Service) ProcessExitCodePing(ctx context.Context, token string, exitCod
 
 // --- Deadline Checker ---
 
+// StartupGrace is how long after startup a missed deadline is attributed to the restart rather than alerted on.
+const StartupGrace = 2 * time.Minute
+
+func (s *Service) withinStartupGrace(now time.Time, deadline *time.Time) bool {
+	if deadline == nil || s.startedAt.IsZero() {
+		return false
+	}
+	graceEnd := s.startedAt.Add(StartupGrace)
+	return now.Before(graceEnd) && deadline.After(s.startedAt.Add(-StartupGrace))
+}
+
 func (s *Service) StartDeadlineChecker(ctx context.Context) {
 	if n, err := s.store.PostponeOverdueDeadlines(ctx, time.Now()); err != nil {
 		s.logger.Error("postpone deadlines passed while stopped", "error", err)
@@ -649,6 +688,12 @@ func (s *Service) checkDeadlines(ctx context.Context) {
 	}
 
 	for _, h := range overdue {
+		if s.withinStartupGrace(now, h.NextDeadlineAt) {
+			s.logger.Info("heartbeat: deadline missed within startup grace, not alerting",
+				"heartbeat_id", h.ID, "name", h.Name, "deadline", h.NextDeadlineAt)
+			continue
+		}
+
 		h, previousStatus, applied, err := s.commitState(ctx, h, func(h *Heartbeat) (HeartbeatStatus, AlertState, bool) {
 			if !isOverdue(h, now) {
 				return "", "", false

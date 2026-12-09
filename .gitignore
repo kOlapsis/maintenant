@@ -62,3 +62,9 @@ specs/
 /compose.proxylabels.yml
 /compose.agent-remote.yml
 __pycache__/
+
+# Local state of the HA bench, written by deploy/ha/lab/lab
+deploy/ha/lab/.state/
+/ROADMAP.md
+/AUDIT-SECURITE.md
+/NEXT.md

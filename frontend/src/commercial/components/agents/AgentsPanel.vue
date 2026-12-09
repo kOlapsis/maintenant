@@ -121,7 +121,7 @@ function runtimeLabel(rt: string): string {
     </div>
     <div class="rounded-xl border border-mnt-default bg-mnt-surface px-4 py-3">
       <p class="text-[10px] text-mnt-muted font-bold uppercase tracking-widest">Events/s (5m)</p>
-      <p class="mt-1 text-2xl font-black text-mnt-primary">{{ store.metrics.total_events_per_second_observed_5m }}</p>
+      <p class="mt-1 text-2xl font-black text-mnt-primary">{{ store.metrics.total_events_per_second_observed_5m.toFixed(2) }}</p>
     </div>
   </div>
 

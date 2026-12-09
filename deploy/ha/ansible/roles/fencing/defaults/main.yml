@@ -1,0 +1,25 @@
+---
+# How a node is shot. The bench destroys the peer's VM from the libvirt host;
+# elsewhere the same role drives IPMI, a PDU or a provider API. Only these two
+# variables change, and they live in the inventory (FR-053).
+fencing_method: "{{ ha_fencing_method | default('libvirt') }}"
+fencing_command: "{{ ha_fencing_command | default('') }}"
+fencing_check_command: "{{ ha_fencing_check_command | default('') }}"
+
+fencing_agent: /usr/local/sbin/maintenant-fence
+fencing_host_agent: /usr/local/sbin/maintenant-fence-host
+fencing_failed_dir: /var/lib/maintenant-fence
+
+# libvirt only: where the domains live, and under which name.
+fencing_host: "{{ ha_fencing_host | default('10.10.9.1') }}"
+fencing_host_user: maintenant-fence
+fencing_libvirt_uri: "{{ ha_fencing_libvirt_uri | default('qemu:///system') }}"
+fencing_domain_prefix: "{{ ha_fencing_domain_prefix | default('mnt-lab-') }}"
+fencing_key: /etc/opensvc/fencing_ed25519
+fencing_key_dir: "{{ lookup('env', 'HOME') }}/.local/share/maintenant-lab"
+
+# How the callout is declared: om3 here, the 2.1 forms in opensvc_fallback_21.
+fencing_stonith_keyword: command
+fencing_om_get: om node config get --kw
+fencing_om_set_cmd: om node config update
+fencing_om_set_opt: --set

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/mattn/go-sqlite3"
 )
@@ -66,10 +67,50 @@ type DB struct {
 // placeholders, no AUTOINCREMENT), and the few genuine differences go through
 // Dialect.
 func Open(dbPath string, logger *slog.Logger) (*DB, error) {
+	return OpenWithOptions(dbPath, Options{}, logger)
+}
+
+// Synchronous levels accepted for the SQLite journal.
+const (
+	SynchronousNormal = "NORMAL"
+	SynchronousFull   = "FULL"
+)
+
+// Options carries the SQLite settings an operator may tune; the zero value is the historical configuration.
+type Options struct {
+	Synchronous string // NORMAL (empty means NORMAL) or FULL
+}
+
+// NormalizeSynchronous validates a synchronous level and returns it uppercased, empty meaning NORMAL.
+func NormalizeSynchronous(raw string) (string, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "":
+		return SynchronousNormal, nil
+	case SynchronousNormal:
+		return SynchronousNormal, nil
+	case SynchronousFull:
+		return SynchronousFull, nil
+	default:
+		return "", fmt.Errorf("invalid sqlite synchronous level %q: accepted values are %s and %s",
+			raw, SynchronousNormal, SynchronousFull)
+	}
+}
+
+func sqliteDSN(dbPath, synchronous string) string {
 	// auto_vacuum has to be part of the DSN, not a later Exec: switching to WAL
 	// writes the file header, and once that is done the pragma is silently
 	// ignored. The driver applies the DSN pragmas in the working order.
-	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_auto_vacuum=incremental&_busy_timeout=5000&_synchronous=NORMAL&_cache_size=-8000&_foreign_keys=ON", dbPath)
+	return fmt.Sprintf("file:%s?_journal_mode=WAL&_auto_vacuum=incremental&_busy_timeout=5000&_synchronous=%s&_cache_size=-8000&_foreign_keys=ON",
+		dbPath, synchronous)
+}
+
+// OpenWithOptions is Open with the operator-tunable SQLite settings made explicit.
+func OpenWithOptions(dbPath string, opts Options, logger *slog.Logger) (*DB, error) {
+	synchronous, err := NormalizeSynchronous(opts.Synchronous)
+	if err != nil {
+		return nil, err
+	}
+	dsn := sqliteDSN(dbPath, synchronous)
 
 	f, err := os.OpenFile(dbPath, os.O_RDWR|os.O_CREATE, 0o600) // #nosec G304 -- operator-configured database path
 	if err != nil {
@@ -93,14 +134,31 @@ func Open(dbPath string, logger *slog.Logger) (*DB, error) {
 		logger:  logger,
 		dialect: DialectSQLite,
 	}
-	sdb.readStorageMode()
+	if err := checkSynchronous(db, synchronous); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	sdb.readStorageMode(synchronous)
 
 	return sdb, nil
 }
 
+// checkSynchronous refuses a database whose journal does not run at the requested synchronous level.
+func checkSynchronous(db *sql.DB, want string) error {
+	var got int
+	if err := db.QueryRow("PRAGMA synchronous").Scan(&got); err != nil {
+		return fmt.Errorf("read sqlite synchronous level: %w", err)
+	}
+	levels := map[string]int{SynchronousNormal: 1, SynchronousFull: 2}
+	if got != levels[want] {
+		return fmt.Errorf("sqlite synchronous level is %d, want %d (%s)", got, levels[want], want)
+	}
+	return nil
+}
+
 // readStorageMode reports the settings that decide whether freed pages ever
 // return to the filesystem, and records the answer for the retention cleanup.
-func (d *DB) readStorageMode() {
+func (d *DB) readStorageMode(synchronous string) {
 	var autoVacuum, pageSize, freelist int
 	row := d.db.QueryRow("PRAGMA auto_vacuum")
 	if err := row.Scan(&autoVacuum); err != nil {
@@ -118,6 +176,7 @@ func (d *DB) readStorageMode() {
 	d.incrementalVacuum = autoVacuum == 2
 
 	d.logger.Info("sqlite storage",
+		"synchronous", synchronous,
 		"auto_vacuum", mode,
 		"page_size", pageSize,
 		"freelist_pages", freelist)

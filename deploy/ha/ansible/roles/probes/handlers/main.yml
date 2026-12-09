@@ -1,0 +1,16 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Restart the alert receiver
+  ansible.builtin.systemd_service:
+    name: lab-alert-receiver.service
+    state: restarted
+    daemon_reload: true
+
+- name: Restart the probes
+  ansible.builtin.systemd_service:
+    name: "lab-probe-{{ item }}.service"
+    state: restarted
+  loop: [availability, writes, observer]

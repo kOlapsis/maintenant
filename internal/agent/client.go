@@ -67,6 +67,12 @@ func (c *Client) EnableCommands(rt runtime.Runtime, agentVersion string, logger 
 	c.agentVersion = agentVersion
 }
 
+var clientKeepalive = keepalive.ClientParameters{
+	Time:                20 * time.Second,
+	Timeout:             10 * time.Second,
+	PermitWithoutStream: true,
+}
+
 // NewClientWithFingerprint dials serverURL and trusts only a server certificate whose SHA-256 fingerprint matches.
 func NewClientWithFingerprint(ctx context.Context, serverURL string, fingerprint string, insecureSkipVerify bool, logger *slog.Logger) (*Client, error) {
 	target, useTLS, err := parseServerURL(serverURL)
@@ -91,7 +97,7 @@ func NewClientWithFingerprint(ctx context.Context, serverURL string, fingerprint
 
 	conn, err := grpc.NewClient(target,
 		grpc.WithTransportCredentials(creds),
-		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 60 * time.Second, Timeout: 20 * time.Second, PermitWithoutStream: true}),
+		grpc.WithKeepaliveParams(clientKeepalive),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("dial agent server %s: %w", target, err)

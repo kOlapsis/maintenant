@@ -1,0 +1,59 @@
+---
+- name: Install what the 2.1 agent runs on
+  ansible.builtin.apt:
+    name: [python3, psmisc, python3-requests, python3-pycryptodome]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the directory the 2.1 package is kept in
+  ansible.builtin.file:
+    path: "{{ opensvc_fallback_21_package_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Download the pinned 2.1 package
+  ansible.builtin.get_url:
+    url: "{{ opensvc_fallback_21_package_url }}"
+    dest: "{{ opensvc_fallback_21_package_file }}"
+    checksum: "sha256:{{ opensvc_fallback_21_package_sha256 }}"
+    mode: "0644"
+
+- name: Install the 2.1 agent
+  ansible.builtin.apt:
+    deb: "{{ opensvc_fallback_21_package_file }}"
+    allow_downgrade: true
+
+- name: Hold the 2.1 agent at the pinned release
+  ansible.builtin.dpkg_selections:
+    name: opensvc
+    selection: hold
+
+- name: Read the installed release
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, -f, "${Version}", opensvc]
+  register: opensvc_fallback_21_installed
+  changed_when: false
+
+- name: Refuse a release the fallback is not pinned to
+  ansible.builtin.assert:
+    that: opensvc_fallback_21_installed.stdout == opensvc_fallback_21_package_version
+    fail_msg: >-
+      the fallback is pinned to {{ opensvc_fallback_21_package_version }} but this
+      machine runs "{{ opensvc_fallback_21_installed.stdout }}".
+
+- name: Start the 2.1 agent
+  ansible.builtin.systemd_service:
+    name: opensvc-agent.service
+    enabled: true
+    state: started
+
+- name: Wait for the daemon to answer
+  ansible.builtin.command:
+    argv: [om, daemon, running]
+  register: opensvc_fallback_21_running
+  changed_when: false
+  failed_when: false
+  retries: 12
+  delay: 5
+  until: opensvc_fallback_21_running.rc == 0

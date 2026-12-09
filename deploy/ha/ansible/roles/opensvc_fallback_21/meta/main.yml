@@ -1,0 +1,8 @@
+---
+galaxy_info:
+  author: Kolapsis
+  role_name: opensvc_fallback_21
+  description: Uninstall om3 and reinstall the cluster, its arbitrator and the service on OpenSVC 2.1
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

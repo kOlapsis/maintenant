@@ -1,0 +1,27 @@
+---
+# The only variables that separate the bench from the production deployment.
+# Everything else is shared (FR-052).
+#
+# On the bench, fencing is the host destroying the VM through libvirt. The
+# command runs on the host and is reached by a restricted key; a failed fencing
+# blocks the start on the survivor, it never lets through (FR-024).
+#
+# $ha_fencing_target is set by the callout to the machine being shot. It is a
+# shell variable, not a template: the target is only known when the fence runs.
+ha_fencing_method: libvirt
+ha_fencing_command: 'virsh destroy "$ha_fencing_target"'
+ha_fencing_check_command: 'virsh domstate "$ha_fencing_target"'
+
+# The second disk of each node carries the PostgreSQL data directory in the
+# streaming mode, and backs the DRBD volume in sqlite/drbd (see lab/topology.yml).
+ha_postgres_data_device: /dev/vdb
+ha_drbd_backing_device: /dev/vdb
+
+# The cluster alerts go to the receiver on the measurement machine, which run-all reads.
+ha_alert_webhook: "http://{{ hostvars[groups['measurement'] | first].ansible_host }}:9099/"
+
+# The bench builds the binary from the source it tests; production installs the release.
+maintenant_binary_source: build
+
+# Without LICENSE_PUBLIC_KEY the bench builds with its own key (lab up creates it) and signs its own licence.
+maintenant_bench_licence: "{{ lookup('ansible.builtin.env', 'LICENSE_PUBLIC_KEY') | length == 0 }}"

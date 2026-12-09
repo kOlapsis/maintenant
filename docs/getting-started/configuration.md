@@ -46,6 +46,10 @@ Conventions used below:
 |----------|---------|-------------|
 | `MAINTENANT_DB` | `./maintenant.db` | Path of the SQLite database file. The image sets `/data/maintenant.db`; the native service runs in `/var/lib/maintenant`, so the default lands there. The directory of this file also holds the license cache, the update-window record, the telemetry identity (`shm/`) and the embedded agent's data (`embedded-agent/`), so keep it on persistent storage, PostgreSQL or not. |
 | `MAINTENANT_DATABASE_URL` | — | PostgreSQL 14+ connection string (`postgres://` or `postgresql://`). Empty means SQLite. Server and embedded modes only: an agent refuses it. A database that cannot be opened stops the startup, with no fallback to SQLite. See [Database](#database) and [PostgreSQL storage](../guides/postgresql.md). |
+| `MAINTENANT_STATE_DIR` | — | Absolute directory that holds every file the server writes: the SQLite database (unless `MAINTENANT_DB` is an absolute path), the license cache, the telemetry identity (`shm/`), the embedded agent's data and SQLite's temporary files (`tmp/`). It must exist and be writable, or the startup stops. Empty keeps the paths described under `MAINTENANT_DB`. This is the directory a [high availability](../guides/high-availability.md) deployment moves between nodes. |
+| `MAINTENANT_SQLITE_SYNCHRONOUS` | `NORMAL` | SQLite journal synchronisation, `NORMAL` or `FULL`. `FULL` makes every acknowledged write durable before the answer, at the cost of a sync per commit. Pro: in the other editions `FULL` is ignored with a warning and the journal runs `NORMAL`. |
+| `MAINTENANT_REQUIRE_STATE_DIR` | `false` | Refuse to start unless `MAINTENANT_STATE_DIR` is set, so a misconfigured node cannot write its state somewhere the failover does not carry. Pro, ignored with a warning otherwise. |
+| `MAINTENANT_REQUIRE_EXISTING_DATA` | `false` | Refuse to start on a data set with no migration applied (an empty database or an unmounted volume) instead of creating a new one. Pro, ignored with a warning otherwise. |
 
 ### Network and security
 

@@ -1,0 +1,38 @@
+---
+# Overridden by group_vars/all/versions.yml, which is where the freeze lives.
+opensvc_fallback_21_package_version: "2.1-2076"
+opensvc_fallback_21_package_sha256: f4170b9b4ad3e5e3b81edc1c430280ebe2091c8ccd6ccb5a96e7cf9a26cb3e9b
+
+opensvc_fallback_21_package_url: "https://repo.opensvc.com/deb/2.1/opensvc_{{ opensvc_fallback_21_package_version }}_all.deb"
+opensvc_fallback_21_package_dir: /var/cache/opensvc-fallback-21
+opensvc_fallback_21_package_file: "{{ opensvc_fallback_21_package_dir }}/opensvc_{{ opensvc_fallback_21_package_version }}_all.deb"
+
+opensvc_fallback_21_cluster_name: maintenant
+opensvc_fallback_21_service: "{{ opensvc_service_name | default('maintenant') }}"
+
+opensvc_fallback_21_former: >-
+  {{ ((groups['opensvc_cluster'] | map('extract', hostvars)
+       | selectattr('ha_preferred', 'defined') | selectattr('ha_preferred')
+       | map(attribute='inventory_hostname') | list)
+      + groups['opensvc_cluster']) | first }}
+
+opensvc_fallback_21_third: "{{ groups['arbitrator'] | first }}"
+opensvc_fallback_21_third_address: >-
+  {{ hostvars[opensvc_fallback_21_third].ansible_host | default(opensvc_fallback_21_third) }}
+
+opensvc_fallback_21_split_action: reboot
+
+opensvc_fallback_21_cluster_settings:
+  cluster.name: "{{ opensvc_fallback_21_cluster_name }}"
+  hb#1.type: unicast
+
+opensvc_fallback_21_quorum_settings:
+  cluster.quorum: "true"
+  arbitrator#1.name: "{{ opensvc_fallback_21_third_address | trim }}"
+  arbitrator#1.secret: "{{ opensvc_fallback_21_third_secret.stdout | default('') | trim }}"
+  hb#2.type: relay
+  hb#2.relay: "{{ opensvc_fallback_21_third_address | trim }}"
+  hb#2.secret: "{{ opensvc_fallback_21_third_secret.stdout | default('') | trim }}"
+
+opensvc_fallback_21_wait_retries: 36
+opensvc_fallback_21_wait_delay: 5

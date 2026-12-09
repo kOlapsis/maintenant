@@ -1,0 +1,58 @@
+---
+# Scenario 3 of the bench plan, Kernel panic.
+#
+# The numbers 1 to 12 belong to the plan permanently and are never reused, not
+# even in a mode where the scenario has no object (FR-047). `expected` is filled
+# in by the phase that implements the mode; a scenario whose expectation is
+# still empty is reported as such, never as passed.
+id: 3
+slug: kernel-panic
+name: Kernel panic
+source: bench plan
+repetitions: 20
+settle_s: 5
+injection:
+  'on': active
+  # Detached and delayed, or the ssh session dies with the kernel and never returns.
+  command: nohup sh -c 'sleep 1; echo c > /proc/sysrq-trigger' >/dev/null 2>&1 &
+repair:
+  'on': host
+  command: |
+    for _ in $(seq 60); do LC_ALL=C virsh domstate "$LAB_ACTIVE_DOMAIN" | grep -q "shut off" && break; sleep 1; done
+    virsh start "$LAB_ACTIVE_DOMAIN"
+verify:
+  'on': measurement
+  command: curl -fsS -m 5 "http://$LAB_SERVICE_ADDRESS:8080/api/v1/health" >/dev/null
+measures:
+- rto_ms
+- writes
+- telemetry_gap_s
+- agents
+- nodes_written
+- inventory
+- primary_count
+- former_primary_rebuild
+- identities
+modes:
+  ip-only:
+    applicable: true
+    max_rto_s: 60
+    expected: Same outcome as scenario 2, reached without any orderly shutdown. Data is local to each node in this mode, so writes are not compared.
+  postgres/streaming:
+    applicable: true
+    max_rto_s: 60
+    expected: 'Same outcome as scenario 2, reached without any orderly shutdown: nothing is
+      flushed, nothing is stopped. The panicked node is fenced, the standby is promoted, and
+      the panicked node rebuilds as a standby when it boots again, never as a primary. Together
+      with scenario 2 this is the RPO campaign, at least 20 repetitions per mode, zero missing
+      acknowledged write (SC-002).'
+  sqlite/drbd:
+    applicable: true
+    expected: 'Same outcome as scenario 2, reached without any orderly shutdown: nothing is
+      flushed, nothing is unmounted. Together with scenario 2 this is the RPO campaign, at
+      least 20 repetitions per mode, zero missing acknowledged write (SC-002).'
+  postgres/drbd:
+    applicable: true
+    expected: 'Same outcome as scenario 2, reached without any orderly shutdown: nothing is
+      flushed, nothing is unmounted. Together with scenario 2 this is the RPO campaign, at
+      least 20 repetitions per mode, zero missing acknowledged write (SC-002).'

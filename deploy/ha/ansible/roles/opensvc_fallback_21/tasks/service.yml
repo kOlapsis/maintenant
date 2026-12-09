@@ -1,0 +1,101 @@
+---
+- name: Find the interface that carries the service address
+  ansible.builtin.include_role:
+    name: opensvc_service
+    tasks_from: interface.yml
+
+# The product stays as deployed: the service gets the settings it already runs with.
+- name: Read the settings the product runs with
+  ansible.builtin.slurp:
+    src: "{{ maintenant_env_file }}"
+  register: opensvc_fallback_21_env
+  no_log: true
+
+- name: Keep those settings for the service
+  ansible.builtin.set_fact:
+    maintenant_settings: "{{ dict((opensvc_fallback_21_env.content | b64decode).splitlines() | select | map('split', '=', 1)) }}"
+  no_log: true
+
+- name: Look for the template of the mode
+  ansible.builtin.stat:
+    path: "{{ opensvc_service_template }}"
+  register: opensvc_fallback_21_template
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Refuse a mode that has no service template
+  ansible.builtin.assert:
+    that: opensvc_fallback_21_template.stat.exists
+    fail_msg: "mode {{ ha_mode | default('ip-only') }} has no service template: {{ opensvc_service_template }}"
+  run_once: true
+
+- name: Create the directory the rendered service is kept in
+  ansible.builtin.file:
+    path: "{{ opensvc_service_rendered | dirname }}"
+    state: directory
+    mode: "0750"
+  run_once: true
+
+- name: Render the service
+  ansible.builtin.template:
+    src: "{{ opensvc_service_template }}"
+    dest: "{{ opensvc_service_rendered }}"
+    mode: "0640"
+  register: opensvc_fallback_21_render
+  run_once: true
+
+- name: Look for the service in the cluster
+  ansible.builtin.command:
+    argv: [om, "{{ opensvc_fallback_21_service }}", print, config]
+  register: opensvc_fallback_21_existing
+  changed_when: false
+  failed_when: false
+  run_once: true
+
+- name: Declare the service
+  ansible.builtin.command:
+    argv: [om, "{{ opensvc_fallback_21_service }}", create, --config, "{{ opensvc_service_rendered }}"]
+  when: opensvc_fallback_21_render is changed or opensvc_fallback_21_existing.rc != 0
+  register: opensvc_fallback_21_created
+  changed_when: true
+  run_once: true
+
+- name: Refuse a service configuration 2.1 does not validate
+  ansible.builtin.command:
+    argv: [om, "{{ opensvc_fallback_21_service }}", validate, config]
+  changed_when: false
+  run_once: true
+
+- name: Start the service
+  ansible.builtin.command:
+    argv: [om, "{{ opensvc_fallback_21_service }}", start, --wait]
+  when: opensvc_fallback_21_created is changed
+  changed_when: true
+  run_once: true
+
+- name: Wait for the service to be up on exactly one node
+  ansible.builtin.command:
+    argv: [om, daemon, status, --format, json]
+  register: opensvc_fallback_21_status
+  changed_when: false
+  retries: "{{ opensvc_fallback_21_wait_retries }}"
+  delay: "{{ opensvc_fallback_21_wait_delay }}"
+  until: >-
+    (opensvc_fallback_21_status.stdout | from_json).monitor.services[opensvc_fallback_21_service].avail | default('') == 'up'
+    and (opensvc_fallback_21_status.stdout | from_json).monitor.nodes | dict2items
+        | map(attribute='value.services.status') | map(attribute=opensvc_fallback_21_service, default={})
+        | selectattr('avail', 'defined') | selectattr('avail', 'equalto', 'up') | list | length == 1
+  run_once: true
+
+- name: Check the product answers on the service address
+  ansible.builtin.uri:
+    url: "http://{{ ha_service_address }}:{{ ha_service_http_port | default(8080) }}/api/v1/health"
+    status_code: 200
+  register: opensvc_fallback_21_health
+  retries: 12
+  delay: 5
+  until: opensvc_fallback_21_health is succeeded
+  run_once: true
+  delegate_to: localhost
+  become: false

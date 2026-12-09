@@ -7,6 +7,7 @@
 package retry
 
 import (
+	"context"
 	"math/rand"
 	"time"
 )
@@ -62,4 +63,14 @@ func (b *Backoff) Next() time.Duration {
 	}
 	factor := 1 - b.Jitter + rand.Float64()*(2*b.Jitter) // #nosec G404 -- non-crypto jitter for backoff timing
 	return time.Duration(float64(raw) * factor)
+}
+
+// Sleep waits for the next backoff delay and returns ctx.Err() if ctx is cancelled first.
+func (b *Backoff) Sleep(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(b.Next()):
+		return nil
+	}
 }

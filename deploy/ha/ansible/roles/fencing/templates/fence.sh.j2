@@ -1,0 +1,88 @@
+#!/bin/sh
+# Shoot a peer node, check that we could, or refuse a start after a failed shot.
+#
+#   maintenant-fence <node>
+#   maintenant-fence --check <node>
+#   maintenant-fence --guard
+#
+# Exit 0 only when the peer is down for certain. om3 logs a failed stonith and
+# starts the service anyway, so a failure leaves a mark that --guard, run before
+# the service starts, refuses on (FR-024). Only a later successful shot of the
+# same node, or the operator, removes the mark.
+#
+# A node whose DRBD copy is Outdated neither shoots nor starts, and leaves no
+# mark: the peer that outdated it still holds the quorum and the data.
+
+set -eu
+
+failed_dir={{ fencing_failed_dir }}
+
+drbd_outdated() {
+	command -v drbdadm >/dev/null 2>&1 && drbdadm dstate all 2>/dev/null | grep -q '^Outdated/'
+}
+
+mode=fence
+case "${1:-}" in
+--check | --guard)
+	mode=${1#--}
+	shift
+	;;
+esac
+
+if [ "$mode" = guard ]; then
+	if drbd_outdated; then
+		echo "refused: the local DRBD copy is Outdated, its peer still runs the service" >&2
+		exit 1
+	fi
+	for mark in "$failed_dir"/failed-*; do
+		[ -e "$mark" ] || continue
+		echo "refused: fencing ${mark##*/failed-} failed at $(cat "$mark"); make sure that node is down, then remove $mark" >&2
+		exit 1
+	done
+	exit 0
+fi
+
+target="${1:-}"
+if [ -z "$target" ]; then
+	echo "usage: $0 [--check] <node> | --guard" >&2
+	exit 2
+fi
+
+shoot() {
+{% if fencing_method == 'libvirt' %}
+	ssh -i {{ fencing_key }} \
+		-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no \
+		-o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+		{{ fencing_host_user }}@{{ fencing_host }} "$mode $target"
+{% else %}
+	ha_fencing_target="$target"
+	export ha_fencing_target
+	if [ "$mode" = check ]; then
+		/bin/sh -c {{ fencing_check_command | quote }}
+	else
+		/bin/sh -c {{ fencing_command | quote }}
+	fi
+{% endif %}
+}
+
+if [ "$mode" = check ]; then
+	shoot
+	exit 0
+fi
+
+if drbd_outdated; then
+	logger -t maintenant-fence -- "event=fence_refused target=$target reason=drbd_outdated"
+	echo "refused: the local DRBD copy is Outdated, $target still runs the service" >&2
+	exit 1
+fi
+
+if shoot; then
+	rm -f "$failed_dir/failed-$target"
+	logger -t maintenant-fence -- "event=fenced target=$target"
+else
+	status=$?
+	mkdir -p "$failed_dir"
+	date -u +%Y-%m-%dT%H:%M:%SZ >"$failed_dir/failed-$target"
+	logger -t maintenant-fence -- "event=fence_failed target=$target mark=$failed_dir/failed-$target"
+	exit "$status"
+fi

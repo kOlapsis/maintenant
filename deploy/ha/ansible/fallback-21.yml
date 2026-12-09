@@ -1,0 +1,18 @@
+---
+# Fall back from om3 to OpenSVC 2.1, against the lab or the prod inventory,
+# with -e ha_mode=<mode> as for the site playbooks.
+
+- name: Reinstall the arbitrator and the relay on OpenSVC 2.1
+  hosts: arbitrator
+  roles:
+    - opensvc_fallback_21
+
+# The product roles are not played, only read: the service template takes their defaults.
+- name: Reinstall the cluster and the service on OpenSVC 2.1
+  hosts: opensvc_cluster
+  roles:
+    - { role: maintenant, when: false }
+    - { role: maintenant_check, when: false }
+    - { role: postgres_ha, when: false }
+    - { role: opensvc_service, when: false }
+    - opensvc_fallback_21

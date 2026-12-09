@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	v1 "github.com/kolapsis/maintenant/internal/api/v1"
 	"github.com/kolapsis/maintenant/internal/event"
+	"github.com/kolapsis/maintenant/internal/retry"
 	"github.com/kolapsis/maintenant/internal/store"
 	"github.com/kolapsis/maintenant/internal/uid"
 )
@@ -27,7 +29,43 @@ const (
 	instanceStaleAfter = 5 * time.Minute
 	// instancePurgeInterval is how often stale rows are dropped.
 	instancePurgeInterval = 5 * time.Minute
+
+	instanceRegisterRetryMin = time.Second
+	instanceRegisterRetryMax = 30 * time.Second
 )
+
+// ErrStateDirRequired is returned when the operator demanded an explicit state root and none is set.
+var ErrStateDirRequired = errors.New(
+	"MAINTENANT_REQUIRE_STATE_DIR is on but MAINTENANT_STATE_DIR is not set")
+
+// ErrDataSetIsNew is returned when the operator demanded an existing data set and no migration is applied to this one.
+var ErrDataSetIsNew = errors.New(
+	"MAINTENANT_REQUIRE_EXISTING_DATA is on but no migration is applied to this data set")
+
+func checkRequireStateDir(cfg Config) error {
+	if cfg.RequireStateDir && cfg.StateDir == "" {
+		return ErrStateDirRequired
+	}
+	return nil
+}
+
+func checkRequireExistingData(ctx context.Context, cfg Config, db *store.DB) error {
+	if !cfg.RequireExistingData {
+		return nil
+	}
+	target := cfg.DBPath
+	if cfg.DatabaseURL != "" {
+		target = store.RedactDSN(cfg.DatabaseURL)
+	}
+	version, err := db.SchemaVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrDataSetIsNew, target, err)
+	}
+	if version == 0 {
+		return fmt.Errorf("%w: %s", ErrDataSetIsNew, target)
+	}
+	return nil
+}
 
 // openStorage opens the configured storage. Absent a connection string it is
 // SQLite on cfg.DBPath, exactly as before; with one it is the operator's
@@ -36,7 +74,11 @@ const (
 // cause, and never carry the connection string (FR-021).
 func openStorage(ctx context.Context, cfg Config, logger *slog.Logger) (*store.DB, error) {
 	if cfg.DatabaseURL == "" {
-		db, err := store.Open(cfg.DBPath, logger)
+		synchronous, err := store.NormalizeSynchronous(cfg.SQLiteSynchronous)
+		if err != nil {
+			return nil, fmt.Errorf("open database: MAINTENANT_SQLITE_SYNCHRONOUS: %w", err)
+		}
+		db, err := store.OpenWithOptions(cfg.DBPath, store.Options{Synchronous: synchronous}, logger)
 		if err != nil {
 			return nil, fmt.Errorf("open database: %w", err)
 		}
@@ -155,13 +197,13 @@ func (a *App) startInstanceHeartbeat(ctx context.Context) {
 	if a.instanceStore == nil {
 		return
 	}
-	if err := a.instanceStore.Register(ctx, a.instanceRecord); err != nil {
-		a.logger.Warn("instance registration failed, peer visibility is degraded", "error", err)
-		return
-	}
-	a.reportPeers(ctx)
 
 	a.background.Go(func() {
+		if !a.registerWithRetry(ctx) {
+			return
+		}
+		a.reportPeers(ctx)
+
 		beat := time.NewTicker(instanceBeatInterval)
 		purge := time.NewTicker(instancePurgeInterval)
 		defer beat.Stop()
@@ -183,6 +225,34 @@ func (a *App) startInstanceHeartbeat(ctx context.Context) {
 			}
 		}
 	})
+}
+
+// registerWithRetry inserts this instance's row, retrying until it lands or ctx is done.
+func (a *App) registerWithRetry(ctx context.Context) bool {
+	backoff := retry.New(instanceRegisterRetryMin, instanceRegisterRetryMax, 0.25)
+	failed := false
+	for {
+		record := a.instanceRecord
+		record.LastSeenAt = time.Now()
+		err := a.instanceStore.Register(ctx, record)
+		// An attempt reported as failed may still have committed, leaving our own row behind.
+		if err == nil || store.IsUniqueViolation(err) {
+			if failed {
+				a.logger.Info("instance registered, peer visibility restored")
+			}
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		if !failed {
+			a.logger.Warn("instance registration failed, peer visibility is degraded", "error", err)
+			failed = true
+		}
+		if backoff.Sleep(ctx) != nil {
+			return false
+		}
+	}
 }
 
 // reportPeers refreshes the peer count and says so, once per transition into

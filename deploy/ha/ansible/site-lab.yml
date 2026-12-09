@@ -1,0 +1,58 @@
+---
+# The bench deployment. site-prod.yml plays the same roles against another
+# inventory (FR-052).
+
+- name: Serve the arbitrator and the relay
+  hosts: arbitrator
+  roles:
+    - opensvc_arbitrator
+    - opensvc_relay
+
+# Before the cluster, so the trace already runs when the service first starts.
+- name: Trace what the product writes
+  hosts: opensvc_cluster
+  roles:
+    - lab_inventory
+
+- name: Form the cluster
+  hosts: opensvc_cluster
+  roles:
+    - opensvc
+    - opensvc_relay
+    - opensvc_arbitrator
+    - fencing
+    - cluster_alert
+
+# The arbitrator carries the third, diskless DRBD vote.
+- name: Replicate the volume
+  hosts: opensvc_cluster:arbitrator
+  roles:
+    - role: drbd
+      when: ha_mode | default('ip-only') == 'sqlite/drbd'
+
+# One play: the service template reads the defaults of the product roles.
+- name: Install the product and declare the service
+  hosts: opensvc_cluster
+  roles:
+    - maintenant
+    - maintenant_check
+    - role: postgres_ha
+      when: ha_mode | default('ip-only') == 'postgres/streaming'
+    - opensvc_service
+
+- name: Run the witness container
+  hosts: measurement
+  roles:
+    - role: lab_witness
+      when: maintenant_mode | default('embedded') == 'server'
+
+- name: Enroll an agent on every machine that is not the arbitrator
+  hosts: opensvc_cluster:measurement
+  roles:
+    - role: maintenant_agent
+      when: maintenant_mode | default('embedded') == 'server'
+
+- name: Start the probes
+  hosts: measurement
+  roles:
+    - probes

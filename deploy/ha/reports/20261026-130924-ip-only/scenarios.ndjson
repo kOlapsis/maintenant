@@ -1,0 +1,4406 @@
+{
+  "id": 1,
+  "name": "Clean switchover",
+  "verdict": "pass",
+  "repetitions": 1,
+  "measures_declared": [
+    "rto_ms",
+    "writes",
+    "telemetry_gap_s",
+    "alerts_induced",
+    "agents"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 7499,
+      "p50": 7499,
+      "max": 7499
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable"
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T13:09:29.069098702Z",
+      "t1": "2026-10-26T13:09:30.392079118Z",
+      "t_end": "2026-10-26T13:09:42.841908502Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 7499,
+      "availability": {
+        "from": "2026-10-26T13:09:29.069098702Z",
+        "to": "2026-10-26T13:09:40.392079118Z",
+        "samples": 114,
+        "failed": 75,
+        "rto_ms": 7499,
+        "outage_start": "2026-10-26T13:09:31.372294804Z",
+        "outage_end": "2026-10-26T13:09:38.872067289Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:09:29.069098702Z",
+        "to": "2026-10-26T13:09:40.392079118Z",
+        "agents_to": "2026-10-26T13:11:00.392079118Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "telemetry_gap_s": 9.507768824,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "probe",
+            "site-a",
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "probe",
+            "site-a",
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 145
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{
+  "id": 2,
+  "name": "Abrupt loss of the active node",
+  "verdict": "pass",
+  "repetitions": 20,
+  "measures_declared": [
+    "rto_ms",
+    "writes",
+    "telemetry_gap_s",
+    "telemetry_samples_lost",
+    "alerts_induced",
+    "agents",
+    "nodes_written",
+    "inventory",
+    "primary_count",
+    "former_primary_rebuild"
+  ],
+  "not_measured": [
+    "inventory"
+  ],
+  "measures": {
+    "rto_ms": {
+      "min": 22497,
+      "p50": 24350,
+      "max": 26000
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "primary_count": "not_applicable",
+    "former_primary_rebuild": "not_applicable",
+    "nodes_written": 1,
+    "inventory": "not_measured"
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T13:11:08.606024193Z",
+      "t1": "2026-10-26T13:11:39.434551812Z",
+      "t_end": "2026-10-26T13:12:14.937123900Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22700,
+      "availability": {
+        "from": "2026-10-26T13:11:08.606024193Z",
+        "to": "2026-10-26T13:11:49.434551812Z",
+        "samples": 408,
+        "failed": 230,
+        "rto_ms": 22700,
+        "outage_start": "2026-10-26T13:11:09.271802875Z",
+        "outage_end": "2026-10-26T13:11:31.971922765Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:11:08.606024193Z",
+        "to": "2026-10-26T13:11:49.434551812Z",
+        "agents_to": "2026-10-26T13:13:09.434551812Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 264
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 2,
+      "t0": "2026-10-26T13:13:18.189651355Z",
+      "t1": "2026-10-26T13:13:49.033294972Z",
+      "t_end": "2026-10-26T13:14:25.596129780Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22800,
+      "availability": {
+        "from": "2026-10-26T13:13:18.189651355Z",
+        "to": "2026-10-26T13:13:59.033294972Z",
+        "samples": 408,
+        "failed": 233,
+        "rto_ms": 22800,
+        "outage_start": "2026-10-26T13:13:18.871659603Z",
+        "outage_end": "2026-10-26T13:13:41.671661162Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:13:18.189651355Z",
+        "to": "2026-10-26T13:13:59.033294972Z",
+        "agents_to": "2026-10-26T13:15:19.033294972Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 382
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 3,
+      "t0": "2026-10-26T13:15:30.637229837Z",
+      "t1": "2026-10-26T13:16:02.595588595Z",
+      "t_end": "2026-10-26T13:16:43.741141312Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22497,
+      "availability": {
+        "from": "2026-10-26T13:15:30.637229837Z",
+        "to": "2026-10-26T13:16:12.595588595Z",
+        "samples": 420,
+        "failed": 230,
+        "rto_ms": 22497,
+        "outage_start": "2026-10-26T13:15:31.574342088Z",
+        "outage_end": "2026-10-26T13:15:54.071882945Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:15:30.637229837Z",
+        "to": "2026-10-26T13:16:12.595588595Z",
+        "agents_to": "2026-10-26T13:17:32.595588595Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 504
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 4,
+      "t0": "2026-10-26T13:17:42.853208617Z",
+      "t1": "2026-10-26T13:18:14.192485073Z",
+      "t_end": "2026-10-26T13:18:54.762090378Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 26000,
+      "availability": {
+        "from": "2026-10-26T13:17:42.853208617Z",
+        "to": "2026-10-26T13:18:24.192485073Z",
+        "samples": 414,
+        "failed": 266,
+        "rto_ms": 26000,
+        "outage_start": "2026-10-26T13:17:43.771853688Z",
+        "outage_end": "2026-10-26T13:18:09.77248371Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:17:42.853208617Z",
+        "to": "2026-10-26T13:18:24.192485073Z",
+        "agents_to": "2026-10-26T13:19:44.192485073Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 41.308153466,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 623
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 5,
+      "t0": "2026-10-26T13:19:54.133525145Z",
+      "t1": "2026-10-26T13:20:23.300913541Z",
+      "t_end": "2026-10-26T13:20:58.456749335Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24999,
+      "availability": {
+        "from": "2026-10-26T13:19:54.133525145Z",
+        "to": "2026-10-26T13:20:33.300913541Z",
+        "samples": 392,
+        "failed": 256,
+        "rto_ms": 24999,
+        "outage_start": "2026-10-26T13:19:54.872519182Z",
+        "outage_end": "2026-10-26T13:20:19.872038003Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:19:54.133525145Z",
+        "to": "2026-10-26T13:20:33.300913541Z",
+        "agents_to": "2026-10-26T13:21:53.300913541Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 738
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 6,
+      "t0": "2026-10-26T13:22:02.254803932Z",
+      "t1": "2026-10-26T13:22:32.438267083Z",
+      "t_end": "2026-10-26T13:23:07.725452592Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22904,
+      "availability": {
+        "from": "2026-10-26T13:22:02.254803932Z",
+        "to": "2026-10-26T13:22:42.438267083Z",
+        "samples": 402,
+        "failed": 234,
+        "rto_ms": 22904,
+        "outage_start": "2026-10-26T13:22:03.072237715Z",
+        "outage_end": "2026-10-26T13:22:25.976842522Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:22:02.254803932Z",
+        "to": "2026-10-26T13:22:42.438267083Z",
+        "agents_to": "2026-10-26T13:24:02.438267083Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 39.55395704,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 856
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 7,
+      "t0": "2026-10-26T13:24:11.633736175Z",
+      "t1": "2026-10-26T13:24:42.683928769Z",
+      "t_end": "2026-10-26T13:25:17.903611997Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22700,
+      "availability": {
+        "from": "2026-10-26T13:24:11.633736175Z",
+        "to": "2026-10-26T13:24:52.683928769Z",
+        "samples": 411,
+        "failed": 232,
+        "rto_ms": 22700,
+        "outage_start": "2026-10-26T13:24:12.37215784Z",
+        "outage_end": "2026-10-26T13:24:35.072644134Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:24:11.633736175Z",
+        "to": "2026-10-26T13:24:52.683928769Z",
+        "agents_to": "2026-10-26T13:26:12.683928769Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 976
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 8,
+      "t0": "2026-10-26T13:26:21.227565565Z",
+      "t1": "2026-10-26T13:26:52.081908613Z",
+      "t_end": "2026-10-26T13:27:27.008296409Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24200,
+      "availability": {
+        "from": "2026-10-26T13:26:21.227565565Z",
+        "to": "2026-10-26T13:27:02.081908613Z",
+        "samples": 409,
+        "failed": 246,
+        "rto_ms": 24200,
+        "outage_start": "2026-10-26T13:26:21.87252136Z",
+        "outage_end": "2026-10-26T13:26:46.072529215Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:26:21.227565565Z",
+        "to": "2026-10-26T13:27:02.081908613Z",
+        "agents_to": "2026-10-26T13:28:22.081908613Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 1093
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 9,
+      "t0": "2026-10-26T13:28:30.354145294Z",
+      "t1": "2026-10-26T13:29:01.203524884Z",
+      "t_end": "2026-10-26T13:29:36.756196134Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24800,
+      "availability": {
+        "from": "2026-10-26T13:28:30.354145294Z",
+        "to": "2026-10-26T13:29:11.203524884Z",
+        "samples": 409,
+        "failed": 253,
+        "rto_ms": 24800,
+        "outage_start": "2026-10-26T13:28:31.071804673Z",
+        "outage_end": "2026-10-26T13:28:55.871938196Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:28:30.354145294Z",
+        "to": "2026-10-26T13:29:11.203524884Z",
+        "agents_to": "2026-10-26T13:30:31.203524884Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 1210
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 10,
+      "t0": "2026-10-26T13:30:40.108903492Z",
+      "t1": "2026-10-26T13:31:10.982756434Z",
+      "t_end": "2026-10-26T13:31:46.978985582Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25300,
+      "availability": {
+        "from": "2026-10-26T13:30:40.108903492Z",
+        "to": "2026-10-26T13:31:20.982756434Z",
+        "samples": 409,
+        "failed": 257,
+        "rto_ms": 25300,
+        "outage_start": "2026-10-26T13:30:40.871576171Z",
+        "outage_end": "2026-10-26T13:31:06.172089718Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:30:40.108903492Z",
+        "to": "2026-10-26T13:31:20.982756434Z",
+        "agents_to": "2026-10-26T13:32:40.982756434Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 1327
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 11,
+      "t0": "2026-10-26T13:32:49.360387883Z",
+      "t1": "2026-10-26T13:33:20.215731016Z",
+      "t_end": "2026-10-26T13:33:56.333861032Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25500,
+      "availability": {
+        "from": "2026-10-26T13:32:49.360387883Z",
+        "to": "2026-10-26T13:33:30.215731016Z",
+        "samples": 409,
+        "failed": 260,
+        "rto_ms": 25500,
+        "outage_start": "2026-10-26T13:32:50.072211312Z",
+        "outage_end": "2026-10-26T13:33:15.572675708Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:32:49.360387883Z",
+        "to": "2026-10-26T13:33:30.215731016Z",
+        "agents_to": "2026-10-26T13:34:50.215731016Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 1443
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 12,
+      "t0": "2026-10-26T13:34:58.824237490Z",
+      "t1": "2026-10-26T13:35:29.651382656Z",
+      "t_end": "2026-10-26T13:36:05.831757552Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25699,
+      "availability": {
+        "from": "2026-10-26T13:34:58.82423749Z",
+        "to": "2026-10-26T13:35:39.651382656Z",
+        "samples": 408,
+        "failed": 262,
+        "rto_ms": 25699,
+        "outage_start": "2026-10-26T13:34:59.472311539Z",
+        "outage_end": "2026-10-26T13:35:25.172187308Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:34:58.82423749Z",
+        "to": "2026-10-26T13:35:39.651382656Z",
+        "agents_to": "2026-10-26T13:36:59.651382656Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 40.767085993,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 1560
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 13,
+      "t0": "2026-10-26T13:37:08.273452273Z",
+      "t1": "2026-10-26T13:37:39.118233278Z",
+      "t_end": "2026-10-26T13:38:07.073502701Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 23399,
+      "availability": {
+        "from": "2026-10-26T13:37:08.273452273Z",
+        "to": "2026-10-26T13:37:49.118233278Z",
+        "samples": 408,
+        "failed": 238,
+        "rto_ms": 23399,
+        "outage_start": "2026-10-26T13:37:08.972517811Z",
+        "outage_end": "2026-10-26T13:37:32.371609451Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:37:08.273452273Z",
+        "to": "2026-10-26T13:37:49.118233278Z",
+        "agents_to": "2026-10-26T13:39:09.118233278Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 1677
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 14,
+      "t0": "2026-10-26T13:39:17.410378698Z",
+      "t1": "2026-10-26T13:39:48.246017534Z",
+      "t_end": "2026-10-26T13:40:24.354256896Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24200,
+      "availability": {
+        "from": "2026-10-26T13:39:17.410378698Z",
+        "to": "2026-10-26T13:39:58.246017534Z",
+        "samples": 408,
+        "failed": 247,
+        "rto_ms": 24200,
+        "outage_start": "2026-10-26T13:39:18.07224091Z",
+        "outage_end": "2026-10-26T13:39:42.272327349Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:39:17.410378698Z",
+        "to": "2026-10-26T13:39:58.246017534Z",
+        "agents_to": "2026-10-26T13:41:18.246017534Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 40.361693284,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 1794
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 15,
+      "t0": "2026-10-26T13:41:26.740000681Z",
+      "t1": "2026-10-26T13:41:57.607003641Z",
+      "t_end": "2026-10-26T13:42:25.566748364Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24700,
+      "availability": {
+        "from": "2026-10-26T13:41:26.740000681Z",
+        "to": "2026-10-26T13:42:07.607003641Z",
+        "samples": 409,
+        "failed": 251,
+        "rto_ms": 24700,
+        "outage_start": "2026-10-26T13:41:27.472161126Z",
+        "outage_end": "2026-10-26T13:41:52.172540362Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:41:26.740000681Z",
+        "to": "2026-10-26T13:42:07.607003641Z",
+        "agents_to": "2026-10-26T13:43:27.607003641Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 1911
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 16,
+      "t0": "2026-10-26T13:43:36.009527837Z",
+      "t1": "2026-10-26T13:44:06.838778381Z",
+      "t_end": "2026-10-26T13:44:42.964537053Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24500,
+      "availability": {
+        "from": "2026-10-26T13:43:36.009527837Z",
+        "to": "2026-10-26T13:44:16.838778381Z",
+        "samples": 408,
+        "failed": 249,
+        "rto_ms": 24500,
+        "outage_start": "2026-10-26T13:43:36.671608069Z",
+        "outage_end": "2026-10-26T13:44:01.172193256Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:43:36.009527837Z",
+        "to": "2026-10-26T13:44:16.838778381Z",
+        "agents_to": "2026-10-26T13:45:36.838778381Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 2029
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 17,
+      "t0": "2026-10-26T13:45:45.444373598Z",
+      "t1": "2026-10-26T13:46:16.302990959Z",
+      "t_end": "2026-10-26T13:46:44.163435655Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 23400,
+      "availability": {
+        "from": "2026-10-26T13:45:45.444373598Z",
+        "to": "2026-10-26T13:46:26.302990959Z",
+        "samples": 409,
+        "failed": 238,
+        "rto_ms": 23400,
+        "outage_start": "2026-10-26T13:45:46.171946214Z",
+        "outage_end": "2026-10-26T13:46:09.572216031Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:45:45.444373598Z",
+        "to": "2026-10-26T13:46:26.302990959Z",
+        "agents_to": "2026-10-26T13:47:46.302990959Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 2146
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 18,
+      "t0": "2026-10-26T13:47:54.629271015Z",
+      "t1": "2026-10-26T13:48:25.465197333Z",
+      "t_end": "2026-10-26T13:49:01.573911812Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 23899,
+      "availability": {
+        "from": "2026-10-26T13:47:54.629271015Z",
+        "to": "2026-10-26T13:48:35.465197333Z",
+        "samples": 408,
+        "failed": 244,
+        "rto_ms": 23899,
+        "outage_start": "2026-10-26T13:47:55.272211237Z",
+        "outage_end": "2026-10-26T13:48:19.172012031Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:47:54.629271015Z",
+        "to": "2026-10-26T13:48:35.465197333Z",
+        "agents_to": "2026-10-26T13:49:55.465197333Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 40.580842089,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 2263
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 19,
+      "t0": "2026-10-26T13:50:04.009147051Z",
+      "t1": "2026-10-26T13:50:34.825099324Z",
+      "t_end": "2026-10-26T13:51:10.979935793Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24599,
+      "availability": {
+        "from": "2026-10-26T13:50:04.009147051Z",
+        "to": "2026-10-26T13:50:44.825099324Z",
+        "samples": 408,
+        "failed": 250,
+        "rto_ms": 24599,
+        "outage_start": "2026-10-26T13:50:04.671996027Z",
+        "outage_end": "2026-10-26T13:50:29.271992718Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:50:04.009147051Z",
+        "to": "2026-10-26T13:50:44.825099324Z",
+        "agents_to": "2026-10-26T13:52:04.825099324Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 2381
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 20,
+      "t0": "2026-10-26T13:52:13.446181566Z",
+      "t1": "2026-10-26T13:52:44.274261063Z",
+      "t_end": "2026-10-26T13:53:20.271548554Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24700,
+      "availability": {
+        "from": "2026-10-26T13:52:13.446181566Z",
+        "to": "2026-10-26T13:52:54.274261063Z",
+        "samples": 409,
+        "failed": 251,
+        "rto_ms": 24700,
+        "outage_start": "2026-10-26T13:52:14.172210746Z",
+        "outage_end": "2026-10-26T13:52:38.872691261Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:52:13.446181566Z",
+        "to": "2026-10-26T13:52:54.274261063Z",
+        "agents_to": "2026-10-26T13:54:14.274261063Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 40.389969424,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 2498
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{
+  "id": 3,
+  "name": "Kernel panic",
+  "verdict": "pass",
+  "repetitions": 20,
+  "measures_declared": [
+    "rto_ms",
+    "writes",
+    "telemetry_gap_s",
+    "agents",
+    "nodes_written",
+    "inventory",
+    "primary_count",
+    "former_primary_rebuild"
+  ],
+  "not_measured": [
+    "inventory"
+  ],
+  "measures": {
+    "rto_ms": {
+      "min": 21299,
+      "p50": 23149.5,
+      "max": 26800
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "primary_count": "not_applicable",
+    "former_primary_rebuild": "not_applicable",
+    "nodes_written": 1,
+    "inventory": "not_measured"
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T13:54:22.852645235Z",
+      "t1": "2026-10-26T13:54:58.662968872Z",
+      "t_end": "2026-10-26T13:55:26.589369712Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25399,
+      "availability": {
+        "from": "2026-10-26T13:54:22.852645235Z",
+        "to": "2026-10-26T13:55:08.662968872Z",
+        "samples": 458,
+        "failed": 259,
+        "rto_ms": 25399,
+        "outage_start": "2026-10-26T13:54:24.772245076Z",
+        "outage_end": "2026-10-26T13:54:50.172176181Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:54:22.852645235Z",
+        "to": "2026-10-26T13:55:08.662968872Z",
+        "agents_to": "2026-10-26T13:56:28.662968872Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 5,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 2619
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 2,
+      "t0": "2026-10-26T13:56:37.034139727Z",
+      "t1": "2026-10-26T13:57:12.852276310Z",
+      "t_end": "2026-10-26T13:57:47.584837571Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25799,
+      "availability": {
+        "from": "2026-10-26T13:56:37.034139727Z",
+        "to": "2026-10-26T13:57:22.85227631Z",
+        "samples": 458,
+        "failed": 262,
+        "rto_ms": 25799,
+        "outage_start": "2026-10-26T13:56:38.972387034Z",
+        "outage_end": "2026-10-26T13:57:04.772046269Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:56:37.034139727Z",
+        "to": "2026-10-26T13:57:22.85227631Z",
+        "agents_to": "2026-10-26T13:58:42.85227631Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 43.96798646,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 2740
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 3,
+      "t0": "2026-10-26T13:58:51.074253589Z",
+      "t1": "2026-10-26T13:59:26.863144113Z",
+      "t_end": "2026-10-26T14:00:03.149176327Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25499,
+      "availability": {
+        "from": "2026-10-26T13:58:51.074253589Z",
+        "to": "2026-10-26T13:59:36.863144113Z",
+        "samples": 457,
+        "failed": 260,
+        "rto_ms": 25499,
+        "outage_start": "2026-10-26T13:58:52.97223171Z",
+        "outage_end": "2026-10-26T13:59:18.471768442Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T13:58:51.074253589Z",
+        "to": "2026-10-26T13:59:36.863144113Z",
+        "agents_to": "2026-10-26T14:00:56.863144113Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 5,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 2861
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 4,
+      "t0": "2026-10-26T14:01:04.688215780Z",
+      "t1": "2026-10-26T14:01:31.231860640Z",
+      "t_end": "2026-10-26T14:02:08.093976501Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 23099,
+      "availability": {
+        "from": "2026-10-26T14:01:04.68821578Z",
+        "to": "2026-10-26T14:01:41.23186064Z",
+        "samples": 365,
+        "failed": 236,
+        "rto_ms": 23099,
+        "outage_start": "2026-10-26T14:01:06.572335015Z",
+        "outage_end": "2026-10-26T14:01:29.672012659Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:01:04.68821578Z",
+        "to": "2026-10-26T14:01:41.23186064Z",
+        "agents_to": "2026-10-26T14:03:01.23186064Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 35.347558771,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 2974
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 5,
+      "t0": "2026-10-26T14:03:09.728119876Z",
+      "t1": "2026-10-26T14:03:34.239094991Z",
+      "t_end": "2026-10-26T14:04:02.151211568Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 21600,
+      "availability": {
+        "from": "2026-10-26T14:03:09.728119876Z",
+        "to": "2026-10-26T14:03:44.239094991Z",
+        "samples": 345,
+        "failed": 220,
+        "rto_ms": 21600,
+        "outage_start": "2026-10-26T14:03:11.571834801Z",
+        "outage_end": "2026-10-26T14:03:33.172509321Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:03:09.728119876Z",
+        "to": "2026-10-26T14:03:44.239094991Z",
+        "agents_to": "2026-10-26T14:05:04.239094991Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": 4,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window"
+        },
+        "observations": 3086
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 6,
+      "t0": "2026-10-26T14:05:12.679139394Z",
+      "t1": "2026-10-26T14:05:39.261962776Z",
+      "t_end": "2026-10-26T14:06:07.452925035Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22299,
+      "availability": {
+        "from": "2026-10-26T14:05:12.679139394Z",
+        "to": "2026-10-26T14:05:49.261962776Z",
+        "samples": 365,
+        "failed": 228,
+        "rto_ms": 22299,
+        "outage_start": "2026-10-26T14:05:14.572560221Z",
+        "outage_end": "2026-10-26T14:05:36.872135184Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:05:12.679139394Z",
+        "to": "2026-10-26T14:05:49.261962776Z",
+        "agents_to": "2026-10-26T14:07:09.261962776Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 35.377639083,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 3200
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 7,
+      "t0": "2026-10-26T14:07:18.127121207Z",
+      "t1": "2026-10-26T14:07:53.068732904Z",
+      "t_end": "2026-10-26T14:08:26.333001555Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25800,
+      "availability": {
+        "from": "2026-10-26T14:07:18.127121207Z",
+        "to": "2026-10-26T14:08:03.068732904Z",
+        "samples": 449,
+        "failed": 263,
+        "rto_ms": 25800,
+        "outage_start": "2026-10-26T14:07:20.071872916Z",
+        "outage_end": "2026-10-26T14:07:45.872537468Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:07:18.127121207Z",
+        "to": "2026-10-26T14:08:03.068732904Z",
+        "agents_to": "2026-10-26T14:09:23.068732904Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 3321
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 8,
+      "t0": "2026-10-26T14:09:31.843092122Z",
+      "t1": "2026-10-26T14:10:06.817617731Z",
+      "t_end": "2026-10-26T14:10:41.172087555Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25400,
+      "availability": {
+        "from": "2026-10-26T14:09:31.843092122Z",
+        "to": "2026-10-26T14:10:16.817617731Z",
+        "samples": 450,
+        "failed": 259,
+        "rto_ms": 25400,
+        "outage_start": "2026-10-26T14:09:33.772318439Z",
+        "outage_end": "2026-10-26T14:09:59.172661023Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:09:31.843092122Z",
+        "to": "2026-10-26T14:10:16.817617731Z",
+        "agents_to": "2026-10-26T14:11:36.817617731Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 43.933288734,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 3441
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 9,
+      "t0": "2026-10-26T14:11:44.717077631Z",
+      "t1": "2026-10-26T14:12:20.575883608Z",
+      "t_end": "2026-10-26T14:12:56.703283557Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 25000,
+      "availability": {
+        "from": "2026-10-26T14:11:44.717077631Z",
+        "to": "2026-10-26T14:12:30.575883608Z",
+        "samples": 459,
+        "failed": 254,
+        "rto_ms": 25000,
+        "outage_start": "2026-10-26T14:11:46.571977272Z",
+        "outage_end": "2026-10-26T14:12:11.572039673Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:11:44.717077631Z",
+        "to": "2026-10-26T14:12:30.575883608Z",
+        "agents_to": "2026-10-26T14:13:50.575883608Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 3562
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 10,
+      "t0": "2026-10-26T14:13:59.369565556Z",
+      "t1": "2026-10-26T14:14:33.527674601Z",
+      "t_end": "2026-10-26T14:15:02.497359638Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 23899,
+      "availability": {
+        "from": "2026-10-26T14:13:59.369565556Z",
+        "to": "2026-10-26T14:14:43.527674601Z",
+        "samples": 442,
+        "failed": 243,
+        "rto_ms": 23899,
+        "outage_start": "2026-10-26T14:14:01.571960545Z",
+        "outage_end": "2026-10-26T14:14:25.471613873Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:13:59.369565556Z",
+        "to": "2026-10-26T14:14:43.527674601Z",
+        "agents_to": "2026-10-26T14:16:03.527674601Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 42.643269249,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 3683
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 11,
+      "t0": "2026-10-26T14:16:12.038383869Z",
+      "t1": "2026-10-26T14:16:38.565120624Z",
+      "t_end": "2026-10-26T14:17:11.078664491Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22600,
+      "availability": {
+        "from": "2026-10-26T14:16:12.038383869Z",
+        "to": "2026-10-26T14:16:48.565120624Z",
+        "samples": 365,
+        "failed": 231,
+        "rto_ms": 22600,
+        "outage_start": "2026-10-26T14:16:13.871901704Z",
+        "outage_end": "2026-10-26T14:16:36.472471185Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:16:12.038383869Z",
+        "to": "2026-10-26T14:16:48.565120624Z",
+        "agents_to": "2026-10-26T14:18:08.565120624Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 3796
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 12,
+      "t0": "2026-10-26T14:18:17.368679920Z",
+      "t1": "2026-10-26T14:18:41.990036765Z",
+      "t_end": "2026-10-26T14:19:18.197006917Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 21299,
+      "availability": {
+        "from": "2026-10-26T14:18:17.36867992Z",
+        "to": "2026-10-26T14:18:51.990036765Z",
+        "samples": 347,
+        "failed": 218,
+        "rto_ms": 21299,
+        "outage_start": "2026-10-26T14:18:19.272139709Z",
+        "outage_end": "2026-10-26T14:18:40.572093168Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:18:17.36867992Z",
+        "to": "2026-10-26T14:18:51.990036765Z",
+        "agents_to": "2026-10-26T14:20:11.990036765Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 33.105703325,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 3908
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 13,
+      "t0": "2026-10-26T14:20:19.803083185Z",
+      "t1": "2026-10-26T14:20:46.342445742Z",
+      "t_end": "2026-10-26T14:21:19.730570338Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22499,
+      "availability": {
+        "from": "2026-10-26T14:20:19.803083185Z",
+        "to": "2026-10-26T14:20:56.342445742Z",
+        "samples": 365,
+        "failed": 229,
+        "rto_ms": 22499,
+        "outage_start": "2026-10-26T14:20:21.672377185Z",
+        "outage_end": "2026-10-26T14:20:44.17182911Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:20:19.803083185Z",
+        "to": "2026-10-26T14:20:56.342445742Z",
+        "agents_to": "2026-10-26T14:22:16.342445742Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 4023
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 14,
+      "t0": "2026-10-26T14:22:25.485886031Z",
+      "t1": "2026-10-26T14:23:01.573560900Z",
+      "t_end": "2026-10-26T14:23:37.795943598Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 26800,
+      "availability": {
+        "from": "2026-10-26T14:22:25.485886031Z",
+        "to": "2026-10-26T14:23:11.5735609Z",
+        "samples": 461,
+        "failed": 273,
+        "rto_ms": 26800,
+        "outage_start": "2026-10-26T14:22:27.372067136Z",
+        "outage_end": "2026-10-26T14:22:54.172364443Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:22:25.485886031Z",
+        "to": "2026-10-26T14:23:11.5735609Z",
+        "agents_to": "2026-10-26T14:24:31.5735609Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 44.689265917,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 4145
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 15,
+      "t0": "2026-10-26T14:24:40.346995873Z",
+      "t1": "2026-10-26T14:25:06.890635808Z",
+      "t_end": "2026-10-26T14:25:34.812048743Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 23200,
+      "availability": {
+        "from": "2026-10-26T14:24:40.346995873Z",
+        "to": "2026-10-26T14:25:16.890635808Z",
+        "samples": 366,
+        "failed": 237,
+        "rto_ms": 23200,
+        "outage_start": "2026-10-26T14:24:42.272425139Z",
+        "outage_end": "2026-10-26T14:25:05.472529708Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:24:40.346995873Z",
+        "to": "2026-10-26T14:25:16.890635808Z",
+        "agents_to": "2026-10-26T14:26:36.890635808Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 4258
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 16,
+      "t0": "2026-10-26T14:26:45.448239592Z",
+      "t1": "2026-10-26T14:27:17.292644674Z",
+      "t_end": "2026-10-26T14:27:49.141949119Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 21999,
+      "availability": {
+        "from": "2026-10-26T14:26:45.448239592Z",
+        "to": "2026-10-26T14:27:27.292644674Z",
+        "samples": 419,
+        "failed": 224,
+        "rto_ms": 21999,
+        "outage_start": "2026-10-26T14:26:47.372476812Z",
+        "outage_end": "2026-10-26T14:27:09.37207371Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:26:45.448239592Z",
+        "to": "2026-10-26T14:27:27.292644674Z",
+        "agents_to": "2026-10-26T14:28:47.292644674Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 40.408322427,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 4377
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 17,
+      "t0": "2026-10-26T14:28:55.696155631Z",
+      "t1": "2026-10-26T14:29:27.515864839Z",
+      "t_end": "2026-10-26T14:29:58.872195184Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22000,
+      "availability": {
+        "from": "2026-10-26T14:28:55.696155631Z",
+        "to": "2026-10-26T14:29:37.515864839Z",
+        "samples": 418,
+        "failed": 225,
+        "rto_ms": 22000,
+        "outage_start": "2026-10-26T14:28:57.57174814Z",
+        "outage_end": "2026-10-26T14:29:19.572233671Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:28:55.696155631Z",
+        "to": "2026-10-26T14:29:37.515864839Z",
+        "agents_to": "2026-10-26T14:30:57.515864839Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 4497
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 18,
+      "t0": "2026-10-26T14:31:06.420181807Z",
+      "t1": "2026-10-26T14:31:42.266787473Z",
+      "t_end": "2026-10-26T14:32:17.131797774Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 24500,
+      "availability": {
+        "from": "2026-10-26T14:31:06.420181807Z",
+        "to": "2026-10-26T14:31:52.266787473Z",
+        "samples": 458,
+        "failed": 249,
+        "rto_ms": 24500,
+        "outage_start": "2026-10-26T14:31:08.37235653Z",
+        "outage_end": "2026-10-26T14:31:32.87247682Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:31:06.420181807Z",
+        "to": "2026-10-26T14:31:52.266787473Z",
+        "agents_to": "2026-10-26T14:33:12.266787473Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 44.38246607,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 4619
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 19,
+      "t0": "2026-10-26T14:33:20.951553525Z",
+      "t1": "2026-10-26T14:33:47.527262934Z",
+      "t_end": "2026-10-26T14:34:15.685829316Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 22199,
+      "availability": {
+        "from": "2026-10-26T14:33:20.951553525Z",
+        "to": "2026-10-26T14:33:57.527262934Z",
+        "samples": 366,
+        "failed": 227,
+        "rto_ms": 22199,
+        "outage_start": "2026-10-26T14:33:22.872321617Z",
+        "outage_end": "2026-10-26T14:33:45.072082908Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:33:20.951553525Z",
+        "to": "2026-10-26T14:33:57.527262934Z",
+        "agents_to": "2026-10-26T14:35:17.527262934Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 4733
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 20,
+      "t0": "2026-10-26T14:35:26.415135209Z",
+      "t1": "2026-10-26T14:35:58.255098125Z",
+      "t_end": "2026-10-26T14:36:33.027293336Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 21999,
+      "availability": {
+        "from": "2026-10-26T14:35:26.415135209Z",
+        "to": "2026-10-26T14:36:08.255098125Z",
+        "samples": 418,
+        "failed": 225,
+        "rto_ms": 21999,
+        "outage_start": "2026-10-26T14:35:28.272083336Z",
+        "outage_end": "2026-10-26T14:35:50.271638498Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:35:26.415135209Z",
+        "to": "2026-10-26T14:36:08.255098125Z",
+        "agents_to": "2026-10-26T14:37:28.255098125Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 40.37080435,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 4853
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{
+  "id": 4,
+  "name": "Freeze of the cluster agent, without a crash",
+  "verdict": "pass",
+  "repetitions": 1,
+  "measures_declared": [
+    "rto_ms",
+    "nodes_written",
+    "alerts_induced",
+    "failover_count",
+    "agent_watchdog_restart"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 0,
+      "p50": 0,
+      "max": 0
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "failover_count": 0,
+    "agent_watchdog_restart": 1,
+    "nodes_written": 1
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T14:37:36.680209655Z",
+      "t1": "2026-10-26T14:38:38.170066354Z",
+      "t_end": "2026-10-26T14:38:42.643709014Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 0,
+      "availability": {
+        "from": "2026-10-26T14:37:36.680209655Z",
+        "to": "2026-10-26T14:38:48.170066354Z",
+        "samples": 714,
+        "failed": 0,
+        "rto_ms": 0,
+        "outage_start": "",
+        "outage_end": "",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:37:36.680209655Z",
+        "to": "2026-10-26T14:38:48.170066354Z",
+        "agents_to": "2026-10-26T14:40:08.170066354Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 5013
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "failover_count": 0,
+        "agent_watchdog_restart": 1,
+        "errors": {}
+      },
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{
+  "id": 5,
+  "name": "Inter-site partition",
+  "verdict": "pass",
+  "repetitions": 1,
+  "measures_declared": [
+    "nodes_written",
+    "writes",
+    "rto_ms",
+    "divergence"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 4799,
+      "p50": 4799,
+      "max": 4799
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "nodes_written": 1,
+    "divergence": "not_applicable"
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T14:40:17.019668474Z",
+      "t1": "2026-10-26T14:41:28.246543464Z",
+      "t_end": "2026-10-26T14:41:56.030709002Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 4799,
+      "availability": {
+        "from": "2026-10-26T14:40:17.019668474Z",
+        "to": "2026-10-26T14:41:38.246543464Z",
+        "samples": 812,
+        "failed": 53,
+        "rto_ms": 4799,
+        "outage_start": "2026-10-26T14:40:36.672312208Z",
+        "outage_end": "2026-10-26T14:40:41.471913512Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:40:17.019668474Z",
+        "to": "2026-10-26T14:41:38.246543464Z",
+        "agents_to": "2026-10-26T14:42:58.246543464Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 5180
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "divergence": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{
+  "id": 6,
+  "name": "Loss of the service address",
+  "verdict": "pass",
+  "repetitions": 10,
+  "measures_declared": [
+    "rto_ms",
+    "alerts_induced"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 2900,
+      "p50": 3599,
+      "max": 4599
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable"
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T14:43:06.966166318Z",
+      "t1": "2026-10-26T14:43:15.732686955Z",
+      "t_end": "2026-10-26T14:43:20.017156747Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 4599,
+      "availability": {
+        "from": "2026-10-26T14:43:06.966166318Z",
+        "to": "2026-10-26T14:43:25.732686955Z",
+        "samples": 188,
+        "failed": 46,
+        "rto_ms": 4599,
+        "outage_start": "2026-10-26T14:43:07.872107383Z",
+        "outage_end": "2026-10-26T14:43:12.472057945Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:43:06.966166318Z",
+        "to": "2026-10-26T14:43:25.732686955Z",
+        "agents_to": "2026-10-26T14:44:45.732686955Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 6.91969971,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 5284
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 2,
+      "t0": "2026-10-26T14:44:52.853907414Z",
+      "t1": "2026-10-26T14:44:59.078356573Z",
+      "t_end": "2026-10-26T14:45:03.381434491Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 3599,
+      "availability": {
+        "from": "2026-10-26T14:44:52.853907414Z",
+        "to": "2026-10-26T14:45:09.078356573Z",
+        "samples": 163,
+        "failed": 36,
+        "rto_ms": 3599,
+        "outage_start": "2026-10-26T14:44:53.672313032Z",
+        "outage_end": "2026-10-26T14:44:57.271708908Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:44:52.853907414Z",
+        "to": "2026-10-26T14:45:09.078356573Z",
+        "agents_to": "2026-10-26T14:46:29.078356573Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 5.00135656,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 5386
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 3,
+      "t0": "2026-10-26T14:46:37.296591264Z",
+      "t1": "2026-10-26T14:46:43.520264873Z",
+      "t_end": "2026-10-26T14:46:47.823856106Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 4300,
+      "availability": {
+        "from": "2026-10-26T14:46:37.296591264Z",
+        "to": "2026-10-26T14:46:53.520264873Z",
+        "samples": 162,
+        "failed": 43,
+        "rto_ms": 4300,
+        "outage_start": "2026-10-26T14:46:38.172183987Z",
+        "outage_end": "2026-10-26T14:46:42.472390545Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:46:37.296591264Z",
+        "to": "2026-10-26T14:46:53.520264873Z",
+        "agents_to": "2026-10-26T14:48:13.520264873Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 5.001478487,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 5489
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 4,
+      "t0": "2026-10-26T14:48:21.825258224Z",
+      "t1": "2026-10-26T14:48:28.165048613Z",
+      "t_end": "2026-10-26T14:48:32.456874612Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 3499,
+      "availability": {
+        "from": "2026-10-26T14:48:21.825258224Z",
+        "to": "2026-10-26T14:48:38.165048613Z",
+        "samples": 163,
+        "failed": 35,
+        "rto_ms": 3499,
+        "outage_start": "2026-10-26T14:48:22.772114151Z",
+        "outage_end": "2026-10-26T14:48:26.271976034Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:48:21.825258224Z",
+        "to": "2026-10-26T14:48:38.165048613Z",
+        "agents_to": "2026-10-26T14:49:58.165048613Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 5.001642605,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 5591
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 5,
+      "t0": "2026-10-26T14:50:06.282440794Z",
+      "t1": "2026-10-26T14:50:12.533480878Z",
+      "t_end": "2026-10-26T14:50:16.790492172Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 3099,
+      "availability": {
+        "from": "2026-10-26T14:50:06.282440794Z",
+        "to": "2026-10-26T14:50:22.533480878Z",
+        "samples": 162,
+        "failed": 31,
+        "rto_ms": 3099,
+        "outage_start": "2026-10-26T14:50:07.172518456Z",
+        "outage_end": "2026-10-26T14:50:10.2720743Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:50:06.282440794Z",
+        "to": "2026-10-26T14:50:22.533480878Z",
+        "agents_to": "2026-10-26T14:51:42.533480878Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 5.001342929,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 5694
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 6,
+      "t0": "2026-10-26T14:51:50.550240693Z",
+      "t1": "2026-10-26T14:51:56.804459936Z",
+      "t_end": "2026-10-26T14:52:01.061464409Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 4000,
+      "availability": {
+        "from": "2026-10-26T14:51:50.550240693Z",
+        "to": "2026-10-26T14:52:06.804459936Z",
+        "samples": 163,
+        "failed": 40,
+        "rto_ms": 4000,
+        "outage_start": "2026-10-26T14:51:51.471789058Z",
+        "outage_end": "2026-10-26T14:51:55.472038976Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:51:50.550240693Z",
+        "to": "2026-10-26T14:52:06.804459936Z",
+        "agents_to": "2026-10-26T14:53:26.804459936Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 5.001355898,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 5795
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 7,
+      "t0": "2026-10-26T14:53:33.935246790Z",
+      "t1": "2026-10-26T14:53:40.271028405Z",
+      "t_end": "2026-10-26T14:53:44.590993053Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 3599,
+      "availability": {
+        "from": "2026-10-26T14:53:33.93524679Z",
+        "to": "2026-10-26T14:53:50.271028405Z",
+        "samples": 163,
+        "failed": 36,
+        "rto_ms": 3599,
+        "outage_start": "2026-10-26T14:53:34.872270469Z",
+        "outage_end": "2026-10-26T14:53:38.472214292Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:53:33.93524679Z",
+        "to": "2026-10-26T14:53:50.271028405Z",
+        "agents_to": "2026-10-26T14:55:10.271028405Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 4.949427078,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 5897
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 8,
+      "t0": "2026-10-26T14:55:18.459156767Z",
+      "t1": "2026-10-26T14:55:24.720178877Z",
+      "t_end": "2026-10-26T14:55:28.943315551Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 2900,
+      "availability": {
+        "from": "2026-10-26T14:55:18.459156767Z",
+        "to": "2026-10-26T14:55:34.720178877Z",
+        "samples": 163,
+        "failed": 29,
+        "rto_ms": 2900,
+        "outage_start": "2026-10-26T14:55:19.371717509Z",
+        "outage_end": "2026-10-26T14:55:22.272700764Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:55:18.459156767Z",
+        "to": "2026-10-26T14:55:34.720178877Z",
+        "agents_to": "2026-10-26T14:56:54.720178877Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 5.001344682,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 6000
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 9,
+      "t0": "2026-10-26T14:57:02.792707358Z",
+      "t1": "2026-10-26T14:57:08.992725663Z",
+      "t_end": "2026-10-26T14:57:13.176163488Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 3800,
+      "availability": {
+        "from": "2026-10-26T14:57:02.792707358Z",
+        "to": "2026-10-26T14:57:18.992725663Z",
+        "samples": 162,
+        "failed": 38,
+        "rto_ms": 3800,
+        "outage_start": "2026-10-26T14:57:03.672363917Z",
+        "outage_end": "2026-10-26T14:57:07.472583849Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:57:02.792707358Z",
+        "to": "2026-10-26T14:57:18.992725663Z",
+        "agents_to": "2026-10-26T14:58:38.992725663Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 5.00133024,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 6101
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    },
+    {
+      "repetition": 10,
+      "t0": "2026-10-26T14:58:45.970337092Z",
+      "t1": "2026-10-26T14:58:52.208214353Z",
+      "t_end": "2026-10-26T14:58:56.346394038Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 3599,
+      "availability": {
+        "from": "2026-10-26T14:58:45.970337092Z",
+        "to": "2026-10-26T14:59:02.208214353Z",
+        "samples": 163,
+        "failed": 36,
+        "rto_ms": 3599,
+        "outage_start": "2026-10-26T14:58:46.872448588Z",
+        "outage_end": "2026-10-26T14:58:50.472031542Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T14:58:45.970337092Z",
+        "to": "2026-10-26T14:59:02.208214353Z",
+        "agents_to": "2026-10-26T15:00:22.208214353Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 4.91432652,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 6203
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": null,
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{
+  "id": 7,
+  "name": "Application crash",
+  "verdict": "pass",
+  "repetitions": 1,
+  "measures_declared": [
+    "rto_ms",
+    "alerts_induced",
+    "local_restarts"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 1399,
+      "p50": 1399,
+      "max": 1399
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "local_restarts": {
+      "repetitions": 1,
+      "resource": "app",
+      "limit": 2,
+      "count_min": 1,
+      "count_max": 1,
+      "failovers": 0,
+      "failover_expected": false
+    }
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T15:00:30.232357359Z",
+      "t1": "2026-10-26T15:00:34.035177620Z",
+      "t_end": "2026-10-26T15:00:38.202452313Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 1399,
+      "availability": {
+        "from": "2026-10-26T15:00:30.232357359Z",
+        "to": "2026-10-26T15:00:44.03517762Z",
+        "samples": 138,
+        "failed": 14,
+        "rto_ms": 1399,
+        "outage_start": "2026-10-26T15:00:31.171727568Z",
+        "outage_end": "2026-10-26T15:00:32.571586453Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T15:00:30.232357359Z",
+        "to": "2026-10-26T15:00:44.03517762Z",
+        "agents_to": "2026-10-26T15:02:04.03517762Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 3.000003163,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 1.000003463,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 6305
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "local_restarts": {
+          "resource": "app",
+          "node": "site-a",
+          "limit": 2,
+          "failover_expected": false,
+          "count": 1,
+          "failover": false
+        },
+        "errors": {}
+      },
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{
+  "id": 8,
+  "name": "Application freeze",
+  "verdict": "pass",
+  "repetitions": 1,
+  "measures_declared": [
+    "rto_ms",
+    "detection_delay_s",
+    "alerts_induced"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 29600,
+      "p50": 29600,
+      "max": 29600
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "detection_delay_s": 14.322
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T15:02:12.536433012Z",
+      "t1": "2026-10-26T15:02:43.758704430Z",
+      "t_end": "2026-10-26T15:02:48.279505871Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 29600,
+      "availability": {
+        "from": "2026-10-26T15:02:12.536433012Z",
+        "to": "2026-10-26T15:02:53.75870443Z",
+        "samples": 412,
+        "failed": 296,
+        "rto_ms": 29600,
+        "outage_start": "2026-10-26T15:02:13.371589123Z",
+        "outage_end": "2026-10-26T15:02:42.971875705Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T15:02:12.536433012Z",
+        "to": "2026-10-26T15:02:53.75870443Z",
+        "agents_to": "2026-10-26T15:04:13.75870443Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 31.000036565,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 6420
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "detection_delay_s": 14.322,
+        "errors": {}
+      },
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{"id":9,"name":"Full volume","verdict":"not_applicable","reason":"no service volume in this mode","repetitions":0,"measures":null,"runs":[]}
+{"id":10,"name":"Loss of the PostgreSQL primary","verdict":"not_applicable","reason":"no PostgreSQL in this mode","repetitions":0,"measures":null,"runs":[]}
+{
+  "id": 11,
+  "name": "Degraded WAN",
+  "verdict": "pass",
+  "repetitions": 1,
+  "measures_declared": [
+    "failover_count",
+    "rto_ms",
+    "alerts_induced"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 0,
+      "p50": 0,
+      "max": 0
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "failover_count": 0
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T15:04:21.727050785Z",
+      "t1": "2026-10-26T15:06:25.526530733Z",
+      "t_end": "2026-10-26T15:06:32.674968562Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 0,
+      "availability": {
+        "from": "2026-10-26T15:04:21.727050785Z",
+        "to": "2026-10-26T15:06:35.526530733Z",
+        "samples": 1338,
+        "failed": 0,
+        "rto_ms": 0,
+        "outage_start": "",
+        "outage_end": "",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T15:04:21.727050785Z",
+        "to": "2026-10-26T15:06:35.526530733Z",
+        "agents_to": "2026-10-26T15:07:55.526530733Z",
+        "faulted_hosts": [],
+        "faulted_agent_ids": [],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": 1.696215562,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 1,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 6643
+      },
+      "observer_error": "observer: telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "failover_count": 0,
+        "errors": {}
+      },
+      "faulted_hosts": [],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{
+  "id": 12,
+  "name": "Forced split-brain",
+  "verdict": "pass",
+  "repetitions": 1,
+  "measures_declared": [
+    "nodes_written",
+    "writes",
+    "divergence",
+    "crash_confirmed"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 5899,
+      "p50": 5899,
+      "max": 5899
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "crash_confirmed": {
+      "repetitions": 1,
+      "confirmed": 1,
+      "crashed": [
+        "site-a"
+      ],
+      "started_before_crash": []
+    },
+    "nodes_written": 1,
+    "divergence": "not_applicable"
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T15:08:04.053907264Z",
+      "t1": "2026-10-26T15:08:37.175959444Z",
+      "t_end": "2026-10-26T15:09:13.273480553Z",
+      "holder_t0": "site-a",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 5899,
+      "availability": {
+        "from": "2026-10-26T15:08:04.053907264Z",
+        "to": "2026-10-26T15:08:47.175959444Z",
+        "samples": 432,
+        "failed": 63,
+        "rto_ms": 5899,
+        "outage_start": "2026-10-26T15:08:24.872140365Z",
+        "outage_end": "2026-10-26T15:08:30.771610459Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T15:08:04.053907264Z",
+        "to": "2026-10-26T15:08:47.175959444Z",
+        "agents_to": "2026-10-26T15:10:07.175959444Z",
+        "faulted_hosts": [
+          "site-a"
+        ],
+        "faulted_agent_ids": [
+          "14341310-427b-bae4-6634-cac64e2fc547"
+        ],
+        "telemetry_gap_s": 23.291638056,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [
+            "site-b"
+          ],
+          "reconnected": 0,
+          "missing": [
+            "site-b"
+          ],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_samples_lost": "no live container named \"lab-witness\" on a remote agent"
+        },
+        "observations": 6771
+      },
+      "observer_error": "observer: telemetry_samples_lost: no live container named \"lab-witness\" on a remote agent\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "divergence": "not_applicable",
+        "crash_confirmed": {
+          "crashed": [
+            "site-a"
+          ],
+          "started_before_crash": [],
+          "confirmed": true
+        },
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-a"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}
+{"id":15,"name":"Standby absent while writes continue","verdict":"not_applicable","reason":"no PostgreSQL in this mode","repetitions":0,"measures":null,"runs":[]}
+{"id":16,"name":"Former primary returns and is rebuilt as standby","verdict":"not_applicable","reason":"no PostgreSQL in this mode","repetitions":0,"measures":null,"runs":[]}
+{"id":17,"name":"Write-ahead log retention exhausted","verdict":"not_applicable","reason":"no PostgreSQL in this mode","repetitions":0,"measures":null,"runs":[]}
+{"id":18,"name":"Forced promotion","verdict":"not_applicable","reason":"no PostgreSQL in this mode","repetitions":0,"measures":null,"runs":[]}
+{"id":19,"name":"Full giveback to the preferred node","verdict":"not_applicable","reason":"no replicated copy to compare in this mode; scenario 1 covers the move itself","repetitions":0,"measures":null,"runs":[]}
+{"id":20,"name":"SQLite journal recovery after crash","verdict":"not_applicable","reason":"the database is local to each node in this mode, nothing is recovered on the other one","repetitions":0,"measures":null,"runs":[]}
+{"id":21,"name":"Volume resynchronisation when the node returns","verdict":"not_applicable","reason":"no replicated volume in this mode","repetitions":0,"measures":null,"runs":[]}
+{"id":22,"name":"Storage split-brain and its manual resolution","verdict":"not_applicable","reason":"no replicated volume in this mode","repetitions":0,"measures":null,"runs":[]}
+{
+  "id": 23,
+  "name": "Freeze of the active node",
+  "verdict": "pass",
+  "repetitions": 1,
+  "measures_declared": [
+    "rto_ms",
+    "writes",
+    "nodes_written",
+    "alerts_induced",
+    "fencing_outcome",
+    "primary_count",
+    "former_primary_rebuild"
+  ],
+  "not_measured": [],
+  "measures": {
+    "rto_ms": {
+      "min": 23600,
+      "p50": 23600,
+      "max": 23600
+    },
+    "writes": "not_applicable",
+    "telemetry_gap_s": "not_applicable",
+    "telemetry_samples_lost": "not_applicable",
+    "alerts_induced": "not_applicable",
+    "agents": "not_applicable",
+    "fencing_outcome": {
+      "repetitions": 1,
+      "fenced": [
+        "site-b"
+      ],
+      "failed": [],
+      "holder_fenced": 1,
+      "started_elsewhere_before_fence": 0
+    },
+    "primary_count": "not_applicable",
+    "former_primary_rebuild": "not_applicable",
+    "nodes_written": 1
+  },
+  "runs": [
+    {
+      "repetition": 1,
+      "t0": "2026-10-26T15:10:16.398016531Z",
+      "t1": "2026-10-26T15:10:46.936855443Z",
+      "t_end": "2026-10-26T15:11:14.928274541Z",
+      "holder_t0": "site-b",
+      "injection_rc": 0,
+      "verify_ok": true,
+      "repair_rc": 0,
+      "holders": 1,
+      "rto_ms": 23600,
+      "availability": {
+        "from": "2026-10-26T15:10:16.398016531Z",
+        "to": "2026-10-26T15:10:56.936855443Z",
+        "samples": 405,
+        "failed": 241,
+        "rto_ms": 23600,
+        "outage_start": "2026-10-26T15:10:17.071691362Z",
+        "outage_end": "2026-10-26T15:10:40.672150744Z",
+        "recovered": true
+      },
+      "availability_error": null,
+      "observer": {
+        "from": "2026-10-26T15:10:16.398016531Z",
+        "to": "2026-10-26T15:10:56.936855443Z",
+        "agents_to": "2026-10-26T15:12:16.936855443Z",
+        "faulted_hosts": [
+          "site-b"
+        ],
+        "faulted_agent_ids": [
+          "ef553fe7-a948-8e99-cd7a-5d6af81a37dc"
+        ],
+        "container": "17ec199c-c2ee-5d7b-9b6d-5780c6be7293",
+        "telemetry_gap_s": null,
+        "telemetry_samples_lost": null,
+        "alerts_induced": {
+          "agent_offline": 0,
+          "heartbeat_overdue": 0,
+          "endpoint_down": 0,
+          "other": 0
+        },
+        "alerts_induced_ids": [],
+        "agents": {
+          "expected": [],
+          "reconnected": 0,
+          "missing": [],
+          "max_reconnect_s": 0,
+          "new_agent_ids": []
+        },
+        "errors": {
+          "telemetry_gap_s": "no telemetry from a remote agent that stayed up reached the service in the window",
+          "telemetry_samples_lost": "history holds 0 points, too few to read a cadence"
+        },
+        "observations": 6889
+      },
+      "observer_error": "observer: telemetry_gap_s: no telemetry from a remote agent that stayed up reached the service in the window; telemetry_samples_lost: history holds 0 points, too few to read a cadence\n",
+      "writes": null,
+      "writes_error": null,
+      "node_measures": {
+        "nodes_written": 1,
+        "fencing_outcome": {
+          "holder": "site-b",
+          "fenced": [
+            "site-b"
+          ],
+          "failed": [],
+          "started_elsewhere": true,
+          "started_elsewhere_before_fence": false
+        },
+        "primary_count": "not_applicable",
+        "former_primary_rebuild": "not_applicable",
+        "errors": {}
+      },
+      "faulted_hosts": [
+        "site-b"
+      ],
+      "server_log": [],
+      "verdict": "pass",
+      "reasons": []
+    }
+  ]
+}

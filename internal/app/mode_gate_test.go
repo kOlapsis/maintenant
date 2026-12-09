@@ -161,3 +161,12 @@ func TestStart_EmbeddedMode_NotGated(t *testing.T) {
 		})
 	}
 }
+
+func TestStart_RequireStateDir_AppliedInCommunity(t *testing.T) {
+	withEdition(t, extension.Community)
+	cfg, logger := modeGateCfg(t, "")
+	cfg.RequireStateDir = true
+
+	_, err := app.New(cfg, logger, app.WithExtensions(commercial.Extensions()))
+	require.ErrorIs(t, err, app.ErrStateDirRequired)
+}

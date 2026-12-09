@@ -101,6 +101,7 @@ nav:
       - Coolify Deployment: guides/coolify.md
       - Docker Swarm Deployment: guides/swarm.md
       - PostgreSQL Storage: guides/postgresql.md
+      - High Availability: guides/high-availability.md
       - AI Agents: guides/ai-agents.md
   - API:
       - API Reference: api/reference.md
