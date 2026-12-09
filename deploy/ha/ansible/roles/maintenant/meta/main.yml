@@ -3,6 +3,6 @@ galaxy_info:
   author: Kolapsis
   role_name: maintenant
   description: The product binary, its state root and the settings high availability requires
-  license: LicenseRef-Maintenant-Commercial
+  license: Apache-2.0
   min_ansible_version: "2.15"
 dependencies: []

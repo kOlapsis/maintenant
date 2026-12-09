@@ -1,6 +1,5 @@
 // Copyright 2026 Benjamin Touchard (Kolapsis)
-// SPDX-License-Identifier: LicenseRef-Maintenant-Commercial
-// See deploy/ha/LICENSE.
+// SPDX-License-Identifier: Apache-2.0
 
 // Command observer collects the two figures that are reported beside the write
 // loss and never mixed into it: the telemetry hole a failover leaves, and the
@@ -47,6 +46,7 @@ func main() {
 	containerName := flag.String("container-name", "", "name of the container, run by a remote agent, whose history says how many samples were lost")
 	containerHost := flag.String("container-host", "", "label or hostname of the agent running that container, when the name alone is ambiguous")
 	faultedHosts := flag.String("faulted-hosts", "", "comma-separated labels or hostnames of the nodes that rebooted or died during the window")
+	noAgents := flag.Bool("no-agents", false, "the service has no remote agent: leave out the telemetry gap, the samples lost and the agents")
 	flag.Parse()
 
 	var err error
@@ -60,7 +60,7 @@ func main() {
 		if *from == "" || *to == "" {
 			fail("-from and -to are required to summarise")
 		}
-		if *containerName == "" || *base == "" {
+		if *base == "" || (*containerName == "" && !*noAgents) {
 			fail("-container-name and -base are required: the samples lost are counted in the stored history")
 		}
 		err = summarise(summariseArgs{
@@ -69,6 +69,7 @@ func main() {
 			containerName: *containerName,
 			containerHost: *containerHost,
 			faulted:       splitList(*faultedHosts),
+			noAgents:      *noAgents,
 			from:          *from,
 			to:            *to,
 			agentsTo:      *agentsTo,
@@ -215,6 +216,7 @@ type summariseArgs struct {
 	from          string
 	to            string
 	agentsTo      string
+	noAgents      bool
 	timeout       time.Duration
 }
 
@@ -251,12 +253,6 @@ func summarise(a summariseArgs) error {
 		Errors:           map[string]string{},
 	}
 
-	if gap, err := telemetryGap(observations, from, to, faultedIDs); err != nil {
-		s.Errors["telemetry_gap_s"] = err.Error()
-	} else {
-		s.TelemetryGapS = &gap
-	}
-
 	if counts, ids, err := alertsInduced(observations, from, to, faultedIDs); err != nil {
 		s.Errors["alerts_induced"] = err.Error()
 	} else {
@@ -264,22 +260,8 @@ func summarise(a summariseArgs) error {
 		s.AlertsInducedIDs = ids
 	}
 
-	if m, err := agentsReconnect(observations, from, agentsTo, faultedIDs); err != nil {
-		s.Errors["agents"] = err.Error()
-	} else {
-		s.Agents = &m
-	}
-
-	c := client(a.timeout)
-	if id, err := findContainer(c, a.base, a.containerName, a.containerHost); err != nil {
-		s.Errors["telemetry_samples_lost"] = err.Error()
-	} else {
-		s.Container = id
-		if lost, err := fetchSamplesLost(c, a.base, id, from, to); err != nil {
-			s.Errors["telemetry_samples_lost"] = err.Error()
-		} else {
-			s.TelemetrySamplesLost = &lost
-		}
+	if !a.noAgents {
+		summariseAgents(&s, a, observations, from, to, agentsTo, faultedIDs)
 	}
 
 	out, err := json.MarshalIndent(s, "", "  ")
@@ -296,6 +278,33 @@ func summarise(a summariseArgs) error {
 		return errors.New(strings.Join(parts, "; "))
 	}
 	return nil
+}
+
+func summariseAgents(s *summary, a summariseArgs, observations []observation, from, to, agentsTo time.Time, faulted map[string]bool) {
+	if gap, err := telemetryGap(observations, from, to, faulted); err != nil {
+		s.Errors["telemetry_gap_s"] = err.Error()
+	} else {
+		s.TelemetryGapS = &gap
+	}
+
+	if m, err := agentsReconnect(observations, from, agentsTo, faulted); err != nil {
+		s.Errors["agents"] = err.Error()
+	} else {
+		s.Agents = &m
+	}
+
+	c := client(a.timeout)
+	id, err := findContainer(c, a.base, a.containerName, a.containerHost)
+	if err != nil {
+		s.Errors["telemetry_samples_lost"] = err.Error()
+		return
+	}
+	s.Container = id
+	if lost, err := fetchSamplesLost(c, a.base, id, from, to); err != nil {
+		s.Errors["telemetry_samples_lost"] = err.Error()
+	} else {
+		s.TelemetrySamplesLost = &lost
+	}
 }
 
 func readObservations(path string) ([]observation, error) {

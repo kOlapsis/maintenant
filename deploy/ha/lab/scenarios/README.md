@@ -36,6 +36,11 @@ authoritative for intent.
   and 23) also declares `identities`: the telemetry identity and the licence of the service,
   read on the node that holds it before the injection and after the repair, must not change.
   Agents are compared by `agents`.
+- `telemetry_gap_s`, `telemetry_samples_lost` and `agents` come from the agents that watch the
+  nodes. On a bench played with `lab up --no-licence` (embedded mode, no agent) they are
+  reported *not applicable* in every scenario, with the reason "no licence, the bench runs in
+  embedded mode without agents", and never decide a verdict. `rto_ms`, `writes`,
+  `alerts_induced`, `identities` and the measures on the nodes are measured as usual.
 - A scenario that expects cluster alerts lists them under `cluster_alerts`, at the top for
   every mode and under a mode for that mode only. Each entry gives fields an alert must carry
   (`event: arbitrator_down`, `hb: 'hb#2.rx'`). `lab run-all` reads the receiver on the
@@ -44,12 +49,6 @@ authoritative for intent.
 - A scenario that tests a bounded local restart names it with `local_restart`: `resource` is
   `app` or `postgres`, and `failover` says whether the service is expected to move once the
   restarts run out (scenario 18) or to stay on the injected node (scenarios 7 and 10).
-- A scenario that tests what the binary does only in the Pro edition declares `requires: pro`
-  (scenario 27). `lab run-all` reads the edition the service runs before the first scenario,
-  and below Pro reports such a scenario *skipped*, with the reason, never failed. For the same
-  reason, below Pro the `writes` of `sqlite/drbd` are measured and reported but read
-  `skipped (Pro licence)` instead of deciding the verdict: the binary ignores
-  `synchronous=FULL` then.
 
 Two probes run continuously on the measurement machine between `lab up` and `lab down`: the
 availability probe (one request on the service address every 100 ms) and the write generator
@@ -429,7 +428,7 @@ have been bypassed, not that they can be.
 | **Injection** | On the active node, with the service frozen: stop `app#0`, then unmount the volume (`fs#0`) in `sqlite/drbd`, leaving in the bare mount point a copy of the licence cache the volume holds (what the licence server would write there; the bench licence has no server), or rename the `maintenant` database aside and create an empty one in `postgres/streaming`, and start `app#0` alone. The injection fails if the product starts. |
 | **Repair** | Delete what the refused start left in the bare mount point (only while the volume is unmounted), or drop the empty database and rename the original back, then start the instance and unfreeze the service. |
 | **Expected** | The role sets `MAINTENANT_REQUIRE_EXISTING_DATA=1` once the service has created its data set, so the product refuses to start and names that setting in the journal (tag `maintenant`). `app#0` stays down, the instance is not up in `om cluster status`, `lab status` is not green, and the service never moves (FR-036, FR-043). |
-| **Measures** | `failover_count` (expected: zero), `inventory`. Skipped below Pro (`requires: pro`): the binary ignores the setting then. |
+| **Measures** | `failover_count` (expected: zero), `inventory`. |
 
 Played on 2026-11-18 in both modes: the start is refused in about 2 s, `failover_count` 0, nothing written outside the state root.
 

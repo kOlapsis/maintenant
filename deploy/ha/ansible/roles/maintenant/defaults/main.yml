@@ -5,7 +5,7 @@ maintenant_env_file: /etc/maintenant.env
 maintenant_source_dir: "{{ playbook_dir }}/../../.."
 maintenant_build_dir: "{{ lookup('env', 'HOME') }}/.cache/maintenant-lab/maintenant-build"
 maintenant_build_image: golang:1.26-alpine
-# release: the official binary, the only one that verifies a Pro licence. build: compiled from the source.
+# release: the official binary, the only one that verifies a licence. build: compiled from the source.
 maintenant_binary_source: release
 maintenant_release_repo: kOlapsis/maintenant
 maintenant_release_tag: latest  # or a tag such as v1.11.0, to go back to it

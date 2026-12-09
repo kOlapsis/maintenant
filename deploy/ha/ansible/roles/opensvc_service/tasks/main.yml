@@ -155,10 +155,8 @@
 - name: Report the edition the service runs
   ansible.builtin.debug:
     msg: >-
-      {{ '' if opensvc_service_license.json.edition == 'pro' else 'WARNING: ' }}the service runs the
-      {{ opensvc_service_license.json.edition }} edition ({{ opensvc_service_license.json.status }}{{
-      (': ' ~ opensvc_service_license.json.message) if opensvc_service_license.json.message | default('') | length > 0 else '' }}){{
-      '' if opensvc_service_license.json.edition == 'pro' else '. The high availability options are ignored below Pro.' }}
+      The service runs the {{ opensvc_service_license.json.edition }} edition ({{ opensvc_service_license.json.status }}{{
+      (': ' ~ opensvc_service_license.json.message) if opensvc_service_license.json.message | default('') | length > 0 else '' }})
   run_once: true
 
 - name: Require the data set from now on

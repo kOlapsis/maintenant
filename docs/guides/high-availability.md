@@ -9,17 +9,15 @@ the roles and templates are in
 
 !!! note "Edition"
 
-    The guarantees of this guide need the **Pro** edition. The roles install the binary of
-    the official release, the only one that can verify a Pro licence. Without a Pro licence
-    the roles do not refuse: they warn, and report the edition the service runs. Below Pro, the
-    cluster, the fencing and the failover of the address and of the service work the same,
-    but the binary ignores `MAINTENANT_SQLITE_SYNCHRONOUS=FULL`,
-    `MAINTENANT_REQUIRE_STATE_DIR` and `MAINTENANT_REQUIRE_EXISTING_DATA` and logs a warning
-    naming them. In `sqlite/drbd` the journal then runs `NORMAL`, so a crash can lose writes
-    already acknowledged, and in both replicated modes the service starts on a missing or
-    empty data set instead of refusing. `--mode=server`, which the agents need, requires the
-    Personal edition: in Community the product refuses to start in that mode, and the run
-    stops on the start of the service with that message in the journal.
+    High availability is part of every edition, Community included: the cluster, the
+    fencing, the failover and the binary settings this guide uses
+    (`MAINTENANT_SQLITE_SYNCHRONOUS=FULL`, `MAINTENANT_REQUIRE_STATE_DIR`,
+    `MAINTENANT_REQUIRE_EXISTING_DATA`) need no licence key. The agents that watch the nodes
+    need `--mode=server`, which requires the Personal edition: in Community the product
+    refuses to start in that mode, and the run stops on the start of the service with that
+    message in the journal. Without a licence, set `maintenant_mode: embedded` in the
+    inventory: the roles then enroll no agent, and the deployment has no agents watching the
+    nodes.
 
 !!! note "What is measured and what is not"
 
@@ -249,7 +247,7 @@ The roles run from a machine that is none of the three:
 - `ansible-core` and `openssl`, and the collections of `deploy/ha/ansible/requirements.yml` (the production run uses `ansible.posix`; `community.libvirt` is the bench's);
 - SSH access to the three machines with a user that can `sudo`;
 - HTTP access to the service address, because the roles check the health and the edition of the running service and create the agents' enrollment tokens through its API;
-- `MAINTENANT_LICENSE_KEY` (your Pro key) in the environment. Without it the roles warn and go on (see the Edition note above).
+- `MAINTENANT_LICENSE_KEY` in the environment, for `maintenant_mode: server` (see the Edition note above). Without a licence, set `maintenant_mode: embedded` in the inventory: the roles then enroll no agent. With `server` and no key, the roles warn and the service refuses to start.
 
 The roles keep what they download and generate in `~/.cache/maintenant-lab/maintenant-build`
 (`maintenant_build_dir`): the binary of the release and its signed checksums, the TLS pair, the
@@ -271,7 +269,8 @@ Edit `deploy/ha/ansible/inventories/prod/hosts.yml`:
 | `ha_preferred: true` on one node | the node that seeds the first DRBD synchronisation or builds the first PostgreSQL primary, and the one `om cluster enroll` is run from. The service's order of preference follows the order of the hosts under `opensvc_cluster`, so list it first |
 
 Set `ansible_user` to an account that can `sudo` on the three machines. Keep
-`maintenant_mode: server`: the agents connect to the service over gRPC.
+`maintenant_mode: server` when the deployment has a licence: the agents connect to the service
+over gRPC. Without a licence, set `maintenant_mode: embedded`: no agent is enrolled.
 
 `ha_site` and `ha_interconnect_network` are informational: no role reads them.
 
@@ -318,7 +317,7 @@ The run stops, with a message naming the cause, when:
 - an agent does not appear as an available host within a minute.
 
 A missing licence is not refused: the run warns before installing the binary and, at the end, prints the
-edition the service runs, with a warning when it is not `pro`.
+edition the service runs.
 
 ### The data set must exist
 
@@ -347,7 +346,7 @@ curl -s http://<service address>:8080/api/v1/health | jq .
 curl -s http://<service address>:8080/api/v1/license/status | jq .edition
 ```
 
-`storage.connected` must be `true` and the edition `"pro"`. Then, per mode:
+`storage.connected` must be `true`, and in server mode the edition at least `"personal"`. Then, per mode:
 
 - `sqlite/drbd`, on each node: `sudo drbdadm status maintenant`. The disk of each node is `UpToDate`, every connection is `Connected`, and one node is `Primary`.
 - `postgres/streaming`, on each node: `sudo /usr/local/sbin/maintenant-pg-state`. One node reports `"role": "primary"` with `standby.state` `streaming` and `sync_state` `sync`, the other `"role": "standby"` with `"receiver": "streaming"`.

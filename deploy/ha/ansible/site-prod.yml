@@ -37,4 +37,5 @@
 - name: Enroll an agent on each cluster node
   hosts: opensvc_cluster
   roles:
-    - maintenant_agent
+    - role: maintenant_agent
+      when: maintenant_mode | default('embedded') == 'server'

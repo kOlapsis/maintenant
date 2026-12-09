@@ -1,6 +1,5 @@
 // Copyright 2026 Benjamin Touchard (Kolapsis)
-// SPDX-License-Identifier: LicenseRef-Maintenant-Commercial
-// See deploy/ha/LICENSE.
+// SPDX-License-Identifier: Apache-2.0
 
 // Command availability measures what a user sees: one request every 100 ms on
 // the service address, one ndjson line per request.

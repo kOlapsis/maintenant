@@ -43,12 +43,14 @@
 - name: Run the witness container
   hosts: measurement
   roles:
-    - lab_witness
+    - role: lab_witness
+      when: maintenant_mode | default('embedded') == 'server'
 
 - name: Enroll an agent on every machine that is not the arbitrator
   hosts: opensvc_cluster:measurement
   roles:
-    - maintenant_agent
+    - role: maintenant_agent
+      when: maintenant_mode | default('embedded') == 'server'
 
 - name: Start the probes
   hosts: measurement

@@ -1,7 +1,8 @@
 #!/bin/sh
 # The HA bench, driven by one command.
 #
-#   lab up [--mode <mode>]   build the topology and deploy the mode
+#   lab up [--mode <mode>] [--no-licence]
+#                            build the topology and deploy the mode
 #   lab down                 destroy everything, leaving no residue
 #   lab status [--json]      cluster, mode, probes and OpenSVC agent state
 #   lab giveback             move the service back to the preferred node
@@ -68,6 +69,7 @@ NODE_MEASURES='["local_restarts", "failover_count", "detection_delay_s", "fencin
 POSTGRES_MEASURES='["primary_count", "former_primary_rebuild", "sync_standby", "loss_window", "divergence"]'
 STREAMING_MEASURES='["sync_standby", "loss_window"]'
 STATE_MEASURES='["inventory", "identities"]'
+AGENT_MEASURES='["telemetry_gap_s", "telemetry_samples_lost", "agents"]'
 SHARED_DATA_MEASURES='["writes", "telemetry_gap_s", "telemetry_samples_lost", "alerts_induced", "agents", "identities"]'
 # Must match maintenant_check_log_identifier, the fencing callout and log_event of postgres_ha; systemd logs the watchdog kills, kernel the DRBD state changes.
 NODE_EVENT_TAGS="maintenant-svc maintenant-fence maintenant-pg systemd kernel"
@@ -93,9 +95,6 @@ SERVER_LOG_WATCH="insert ping"
 STATE_ROOT="${LAB_STATE_DIR:-/var/lib/maintenant}"
 # Must match maintenant_bench_licence_key of the maintenant role.
 BENCH_LICENCE_KEY="$HOME/.local/share/maintenant-lab/licence_ed25519.pem"
-# Below Pro the binary ignores synchronous=FULL, and the writes of sqlite/drbd prove nothing.
-PRO_MEASURES_SQLITE_DRBD='["writes"]'
-RUN_EDITION=""
 PRODUCT_USER=maintenant
 # Must match the defaults of the lab_inventory role.
 INVENTORY_BIN=/usr/local/sbin/lab-inventory
@@ -146,7 +145,11 @@ usage() {
 	cat <<'USAGE'
 usage: lab <command> [options]
 
-  up [--mode <mode>]     build the topology and deploy the mode, then check it
+  up [--mode <mode>] [--no-licence]
+                         build the topology and deploy the mode, then check it;
+                         --no-licence runs the product as Community in embedded
+                         mode, with no agent: the measures that need agents are
+                         not applicable
   down                   destroy everything, leaving no residue
   host-setup             one-time host preparation (calls sudo itself):
                          image directories, fencing account and key
@@ -257,6 +260,10 @@ current_mode() {
 	else
 		printf 'unknown\n'
 	fi
+}
+
+without_licence() {
+	[ -f "$STATE_DIR/no-licence" ]
 }
 
 wait_for_ssh() {
@@ -597,14 +604,6 @@ run_all_versions() {
 		}'
 }
 
-# The binary runs NORMAL instead of FULL below Pro, whatever the environment file says.
-effective_synchronous() {
-	case "$1" in
-	[Ff][Uu][Ll][Ll]) [ "$2" = pro ] && printf '%s' "$1" || printf 'NORMAL' ;;
-	*) printf '%s' "$1" ;;
-	esac
-}
-
 run_all_settings() {
 	node=$(first_cluster_host)
 	quorum_raw=""
@@ -618,7 +617,6 @@ run_all_settings() {
 		quorum_raw=$(ssh_to "$node" "sudo -n om cluster status -o json" 2>/dev/null | jq -r ".cluster.config.quorum") || quorum_raw=""
 		stonith_raw=$(ssh_to "$node" "sudo -n om maintenant config get --kw DEFAULT.stonith" 2>/dev/null | tr -d '[:space:]') || stonith_raw=""
 		sqlite_sync=$(ssh_to "$node" "sudo -n grep -m1 '^MAINTENANT_SQLITE_SYNCHRONOUS=' /etc/maintenant.env" 2>/dev/null | cut -d= -f2-) || sqlite_sync=""
-		sqlite_sync=$(effective_synchronous "$sqlite_sync" "$RUN_EDITION")
 		app_restart=$(ssh_to "$node" "sudo -n om maintenant config get --kw 'app#0.restart'" 2>/dev/null | tr -d '[:space:]') || app_restart=""
 		case "$(current_mode)" in
 		postgres/*)
@@ -630,6 +628,7 @@ run_all_settings() {
 	fi
 
 	jq -n \
+		--argjson no_licence "$(if without_licence; then echo true; else echo false; fi)" \
 		--arg quorum "$quorum_raw" \
 		--arg stonith "$stonith_raw" \
 		--arg sqlite_sync "$sqlite_sync" \
@@ -650,7 +649,7 @@ run_all_settings() {
 			sync_standby: str($sync_standby),
 			local_restarts: {app: num($app_restart), postgres: num($pg_restart)},
 			max_slot_wal_keep_size: str($slot_keep)
-		}'
+		} + (if $no_licence then {licence: "none"} else {} end)'
 }
 
 # Records, per cluster node, the journal position the next findings start after.
@@ -718,7 +717,7 @@ def observed($m):
 def obj($m): if declared($m) and (($node[$m]? | type) == "object") then $node[$m] else empty end;
 def num($m): if declared($m) and (($node[$m]? | type) == "number") then $node[$m] else empty end;
 [
-	(if ($not_applicable | index("writes")) != null or ($skipped | index("writes")) != null then empty
+	(if ($not_applicable | index("writes")) != null then empty
 	 elif $writes == null then
 		(if declared("writes") then "writes: not measured (\(($writes_error // "the writes probe produced no result") | trimmed))" else empty end)
 	 elif $writes.lost > 0 then
@@ -794,7 +793,6 @@ JQEOF
 		--argjson node_set "$NODE_MEASURES" \
 		--argjson wired "$(wired_measures "$2")" \
 		--argjson not_applicable "$(not_applicable_measures "$2")" \
-		--argjson skipped "$(skipped_measures "$2")" \
 		--argjson max_reconnect "$AGENTS_RECONNECT_MAX_S" \
 		-f "$TMP/measure-reasons.jq"
 }
@@ -822,18 +820,14 @@ missing_cluster_alerts() {
 # Prints, as a JSON array, the measures that have no object in a mode.
 not_applicable_measures() {
 	case "$1" in
-	ip-only) jq -nc --argjson s "$SHARED_DATA_MEASURES" --argjson p "$POSTGRES_MEASURES" '$s + $p' ;;
-	sqlite/drbd) printf '%s\n' "$STREAMING_MEASURES" ;;
-	*) printf '[]\n' ;;
+	ip-only) na=$(jq -nc --argjson s "$SHARED_DATA_MEASURES" --argjson p "$POSTGRES_MEASURES" '$s + $p') ;;
+	sqlite/drbd) na=$STREAMING_MEASURES ;;
+	*) na='[]' ;;
 	esac
-}
-
-# Prints, as a JSON array, the measures whose verdict needs the Pro edition the service does not run.
-skipped_measures() {
-	if [ "$RUN_EDITION" != pro ] && [ "$1" = sqlite/drbd ]; then
-		printf '%s\n' "$PRO_MEASURES_SQLITE_DRBD"
+	if without_licence; then
+		jq -nc --argjson n "$na" --argjson a "$AGENT_MEASURES" '$n + $a | unique'
 	else
-		printf '[]\n'
+		printf '%s\n' "$na"
 	fi
 }
 
@@ -1015,8 +1009,7 @@ build_scenario_summary() {
 	printf '%s' "$runs_json" | jq \
 		--argjson id "$id" --arg name "$scenario_name" --argjson repetitions "$repetitions" \
 		--argjson declared "$declared" --arg mode "$summary_mode" --argjson wired "$(wired_measures "$summary_mode")" \
-		--argjson node_set "$NODE_MEASURES" --argjson not_applicable_set "$(not_applicable_measures "$summary_mode")" \
-		--argjson skipped "$(skipped_measures "$summary_mode")" '
+		--argjson node_set "$NODE_MEASURES" --argjson not_applicable_set "$(not_applicable_measures "$summary_mode")" '
 		def med: sort as $s | ($s | length) as $n |
 			if $n == 0 then null
 			elif ($n % 2) == 1 then $s[($n - 1) / 2]
@@ -1112,7 +1105,7 @@ build_scenario_summary() {
 						unrecorded: ($writes | sum(.unrecorded)),
 						unknown_present: ($writes | sum(.unknown_present)),
 						unknown_absent: ($writes | sum(.unknown_absent))
-					} + (if ($skipped | index("writes")) != null then {verdict: "skipped (Pro licence)"} else {} end)
+					}
 					else null end),
 				telemetry_gap_s: (if ($gaps | length) > 0 then ($gaps | max) else null end),
 				telemetry_samples_lost: (if ($lost | length) > 0 then ($lost | max) else null end),
@@ -1216,14 +1209,6 @@ run_all_scenario() {
 		printf '%s %-30s not_applicable (%s)\n' "$padded" "$slug" "$reason"
 		scenario=$(jq -nc --argjson id "$id" --arg name "$scenario_name" --arg reason "$reason" \
 			'{id: $id, name: $name, verdict: "not_applicable", reason: $reason, repetitions: 0, measures: null, runs: []}')
-		printf '%s\n' "$scenario" >>"$scenarios_ndjson"
-		return 0
-	fi
-
-	if [ "$(jq -r '.requires // empty' "$TMP/scenario-def-$number.json")" = pro ] && [ "$RUN_EDITION" != pro ]; then
-		printf '%s %-30s skipped (Pro licence, the service runs %s)\n' "$padded" "$slug" "${RUN_EDITION:-no edition}"
-		scenario=$(jq -nc --argjson id "$id" --arg name "$scenario_name" --arg edition "$RUN_EDITION" \
-			'{id: $id, name: $name, verdict: "skipped", reason: "Pro licence, the service runs \($edition)", repetitions: 0, measures: null, runs: []}')
 		printf '%s\n' "$scenario" >>"$scenarios_ndjson"
 		return 0
 	fi
@@ -1372,8 +1357,12 @@ $ver_out"
 
 		t1_window=$(date -u -d "$t1 +10 seconds" +%Y-%m-%dT%H:%M:%S.%NZ)
 		agents_to=$(date -u -d "$t1 +$AGENTS_RECONNECT_MAX_S seconds" +%Y-%m-%dT%H:%M:%S.%NZ)
-		agents_wait=$(($(date -u -d "$agents_to" +%s) + 2 - $(date +%s)))
-		[ "$agents_wait" -le 0 ] || sleep "$agents_wait"
+		settle_to=$agents_to
+		if without_licence; then
+			settle_to=$t1_window
+		fi
+		settle_wait=$(($(date -u -d "$settle_to" +%s) + 2 - $(date +%s)))
+		[ "$settle_wait" -le 0 ] || sleep "$settle_wait"
 
 		availability_json=null
 		availability_error=null
@@ -1412,6 +1401,9 @@ $ver_out"
 					observer_error='"PROBE_WITNESS_CONTAINER could not be read on the measurement host"'
 				else
 					obs_cmd="sudo -n $PROBE_BIN_DIR/lab-probe-observer -mode summarise -journal $(shell_quote "$observer_journal") -from $(shell_quote "$t0") -to $(shell_quote "$t1_window") -agents-to $(shell_quote "$agents_to") -base $(shell_quote "$base_url") -container-name $(shell_quote "$witness") -container-host $(shell_quote "$probe_host") -faulted-hosts $(shell_quote "$faulted")"
+					if without_licence; then
+						obs_cmd="$obs_cmd -no-agents"
+					fi
 					obs_out=$(ssh_to "$probe_host" "$obs_cmd" 2>"$TMP/obs-$number.err") || true
 					observer_json=$(probe_json "$obs_out")
 					if [ -s "$TMP/obs-$number.err" ]; then
@@ -1628,10 +1620,11 @@ cmd_run_all() {
 	collect_status >"$TMP/status-initial.json"
 	verdict=$(jq -r '.verdict' "$TMP/status-initial.json")
 	[ "$verdict" = "green" ] || die "the bench is not green (verdict: $verdict): run-all refuses to start" 1
-	RUN_EDITION=$(curl -fsS -m 5 "http://$(service_address):8080/api/v1/license/status" | jq -r '.edition // empty') || RUN_EDITION=""
-	[ -n "$RUN_EDITION" ] || die "the edition the service runs could not be read: run-all refuses to start" 1
 
 	run_id="$(date -u +%Y%m%d-%H%M%S)-$(printf '%s' "$mode" | tr '/' '-')"
+	if without_licence; then
+		run_id="$run_id-no-licence"
+	fi
 	report_dir="$HA_DIR/reports/$run_id"
 	mkdir -p "$report_dir"
 	run_log="$report_dir/run.log"
@@ -1695,8 +1688,7 @@ cmd_run_all() {
 				scenarios: ($scenarios | length),
 				pass: ([$scenarios[] | select(.verdict == "pass")] | length),
 				fail: ([$scenarios[] | select(.verdict == "fail")] | length),
-				not_applicable: ([$scenarios[] | select(.verdict == "not_applicable")] | length),
-				skipped: ([$scenarios[] | select(.verdict == "skipped")] | length)
+				not_applicable: ([$scenarios[] | select(.verdict == "not_applicable")] | length)
 			}
 		}')
 
@@ -1709,9 +1701,8 @@ cmd_run_all() {
 	pass=$(printf '%s' "$run_json" | jq -r '.totals.pass')
 	fail=$(printf '%s' "$run_json" | jq -r '.totals.fail')
 	na=$(printf '%s' "$run_json" | jq -r '.totals.not_applicable')
-	skipped=$(printf '%s' "$run_json" | jq -r '.totals.skipped')
 	inventory_verdict=$(printf '%s' "$run_json" | jq -r '.inventory.verdict')
-	info "run-all $run_id complete: $pass pass, $fail fail, $na not applicable, $skipped skipped, inventory $inventory_verdict"
+	info "run-all $run_id complete: $pass pass, $fail fail, $na not applicable, inventory $inventory_verdict"
 	printf '%s' "$run_json" | jq -r '.inventory | (.outside_volume[] | "    written outside the state root: " + .), (.reasons[] | "    " + .)'
 	info "report: $report_dir/run.md"
 
@@ -1916,12 +1907,17 @@ cmd_host_setup() {
 
 cmd_up() {
 	mode="$DEFAULT_MODE"
+	no_licence=no
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		--mode)
 			[ $# -ge 2 ] || die "--mode takes a value" 2
 			mode=$2
 			shift 2
+			;;
+		--no-licence)
+			no_licence=yes
+			shift
 			;;
 		*) die "unknown option for up: $1" 2 ;;
 		esac
@@ -1959,7 +1955,7 @@ cmd_up() {
 	done
 
 	# Without the maintainer's public key the build compiles this one, and the roles sign a licence with it.
-	if [ -z "${LICENSE_PUBLIC_KEY:-}" ] && [ ! -f "$BENCH_LICENCE_KEY" ]; then
+	if [ "$no_licence" = no ] && [ -z "${LICENSE_PUBLIC_KEY:-}" ] && [ ! -f "$BENCH_LICENCE_KEY" ]; then
 		need openssl
 		mkdir -p "${BENCH_LICENCE_KEY%/*}"
 		chmod 0700 "${BENCH_LICENCE_KEY%/*}"
@@ -1975,10 +1971,20 @@ cmd_up() {
 	ansible-playbook -i "$INVENTORY" "$provision" -e lab_state=present
 	wait_for_ssh
 	info "deploying mode $mode"
-	ansible-playbook -i "$INVENTORY" "$site" -e "ha_mode=$mode"
+	if [ "$no_licence" = yes ]; then
+		ansible-playbook -i "$INVENTORY" "$site" -e "ha_mode=$mode" \
+			-e '{"maintenant_bench_licence": false, "maintenant_license_key": "", "maintenant_mode": "embedded"}'
+	else
+		ansible-playbook -i "$INVENTORY" "$site" -e "ha_mode=$mode"
+	fi
 
 	mkdir -p "$STATE_DIR"
 	printf '%s\n' "$mode" >"$STATE_DIR/mode"
+	if [ "$no_licence" = yes ]; then
+		: >"$STATE_DIR/no-licence"
+	else
+		rm -f "$STATE_DIR/no-licence"
+	fi
 
 	info "checking the node clocks"
 	check_clocks
@@ -2087,8 +2093,9 @@ def node_cell($m):
      "- ready_period_s: \(or_na($r.settings.ready_period_s))",
      "- quorum: \(bool_s($r.settings.quorum))",
      "- stonith: \(bool_s($r.settings.stonith))",
-     "- sync_standby: \(or_na($r.settings.sync_standby))",
-     "",
+     "- sync_standby: \(or_na($r.settings.sync_standby))"]
+    + (if $r.settings.licence == "none" then ["- licence: none"] else [] end)
+    + ["",
      "## Inventory",
      "",
      "inventory: \(if $r.inventory == null then "absent" else $r.inventory.verdict end)"]
@@ -2130,13 +2137,13 @@ def node_cell($m):
         | if ($rows | length) > 0 then
             ["", "## Cluster measures", "", "| # | Scenario | Measures |", "|---|---|---|"] + $rows
           else [] end )
+    + (if $r.settings.licence == "none" then
+        ["", "## Not applicable measures", "",
+         "- \($agent_measures | join(", ")): no licence, the bench runs in embedded mode without agents"]
+       else [] end)
     + ( [$r.scenarios[] | select(.verdict == "not_applicable")] as $na
         | if ($na | length) > 0 then
             ["", "## Not applicable", ""] + [$na[] | "- \(.id) \(.name): \(.reason // "no reason given")"]
-          else [] end )
-    + ( [$r.scenarios[] | select(.verdict == "skipped")] as $sk
-        | if ($sk | length) > 0 then
-            ["", "## Skipped", ""] + [$sk[] | "- \(.id) \(.name): \(.reason)"]
           else [] end )
     + ( [$r.scenarios[] | select(.verdict == "fail")] as $fails
         | if ($fails | length) > 0 then
@@ -2154,12 +2161,12 @@ def node_cell($m):
        "- scenarios: \($r.totals.scenarios)",
        "- pass: \($r.totals.pass)",
        "- fail: \($r.totals.fail)",
-       "- not_applicable: \($r.totals.not_applicable)",
-       "- skipped: \($r.totals.skipped // 0)"]
+       "- not_applicable: \($r.totals.not_applicable)"]
   )
 | .[]
 JQEOF
-	jq -r --argjson node_set "$(jq -nc --argjson n "$NODE_MEASURES" --argjson s "$STATE_MEASURES" '$n + $s')" -f "$TMP/render.jq" "$run_json_file"
+	jq -r --argjson node_set "$(jq -nc --argjson n "$NODE_MEASURES" --argjson s "$STATE_MEASURES" '$n + $s')" \
+		--argjson agent_measures "$AGENT_MEASURES" -f "$TMP/render.jq" "$run_json_file"
 }
 
 # Two timings agree when they differ by at most the larger of these two bounds.

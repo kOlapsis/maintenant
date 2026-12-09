@@ -215,7 +215,6 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*App, error) {
 		extension.CurrentEdition = lm.Edition
 	}
 
-	cfg, _ = applyHighAvailabilityPolicy(cfg, logger)
 	a.cfg = cfg
 	if err := checkRequireStateDir(cfg); err != nil {
 		return nil, err

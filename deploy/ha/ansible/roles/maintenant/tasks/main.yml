@@ -28,12 +28,12 @@
   ansible.builtin.debug:
     msg: >-
       WARNING: {{ 'LICENSE_PUBLIC_KEY' if maintenant_missing_public_key else 'MAINTENANT_LICENSE_KEY' }}
-      is empty, so the service runs as Community: it ignores the high availability options
-      (synchronous=FULL, the state root and data set guards) and refuses to start in server
-      mode. Export {{ 'both' if maintenant_binary_source == 'build' else 'MAINTENANT_LICENSE_KEY' }} for Pro.
+      is empty, so the service runs as Community and refuses to start in server mode.
+      Export {{ 'both' if maintenant_binary_source == 'build' else 'MAINTENANT_LICENSE_KEY' }} for a licensed edition.
   vars:
     maintenant_missing_public_key: "{{ maintenant_binary_source == 'build' and lookup('ansible.builtin.env', 'LICENSE_PUBLIC_KEY') | length == 0 }}"
   when:
+    - maintenant_mode == 'server'
     - not maintenant_bench_licence | bool
     - maintenant_missing_public_key | bool or maintenant_license_key | length == 0
   run_once: true
