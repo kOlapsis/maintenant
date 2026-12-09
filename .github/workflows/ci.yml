@@ -98,7 +98,7 @@ jobs:
       # from forks, where the token cannot write to code scanning. Findings in
       # the Security tab come from CodeQL.
       - name: Zizmor
-        uses: zizmorcore/zizmor-action@6fc4b006235f201fdab3722e17240ab420d580e5 # v0.6.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: "1.28.0"
           advanced-security: false
