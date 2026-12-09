@@ -4,12 +4,14 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/kolapsis/maintenant/internal/event"
@@ -26,6 +28,7 @@ type StatusAdminHandler struct {
 	maintRunner status.MaintenanceRunner
 	statusSvc   *status.Service
 	mailer      status.Mailer
+	componentMu sync.Mutex
 }
 
 // NewStatusAdminHandler creates a status admin handler; a nil mailer means SMTP is not configured, a nil runner that no window ever runs.
@@ -54,7 +57,7 @@ func NewStatusAdminHandler(
 func (h *StatusAdminHandler) HandleListComponents(w http.ResponseWriter, r *http.Request) {
 	components, err := h.components.ListComponents(r.Context())
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to list components")
 		return
 	}
 	for i := range components {
@@ -108,11 +111,18 @@ func (h *StatusAdminHandler) HandleCreateComponent(w http.ResponseWriter, r *htt
 			WriteError(w, http.StatusBadRequest, "validation", "explicit-mode components require at least one monitor")
 			return
 		}
+		type monitorKey struct{ typ, id string }
+		seen := make(map[monitorKey]bool, len(req.Monitors))
 		for i, m := range req.Monitors {
 			if !validTypes[m.Type] {
 				WriteError(w, http.StatusBadRequest, "validation", "invalid monitor type: "+m.Type)
 				return
 			}
+			if seen[monitorKey{m.Type, m.ID}] {
+				WriteError(w, http.StatusBadRequest, "validation", fmt.Sprintf("monitors[%d] repeats %s %q", i, m.Type, m.ID))
+				return
+			}
+			seen[monitorKey{m.Type, m.ID}] = true
 			label, err := status.ValidateMonitorLabel(m.Label)
 			if err != nil {
 				WriteError(w, http.StatusBadRequest, "validation", err.Error())
@@ -131,11 +141,14 @@ func (h *StatusAdminHandler) HandleCreateComponent(w http.ResponseWriter, r *htt
 		}
 	}
 
+	h.componentMu.Lock()
+	defer h.componentMu.Unlock()
+
 	// Component cap, read from the single declaration. -1 means unlimited.
 	if limit := extension.Limit(extension.ResourceStatusComponents); limit >= 0 {
 		existing, err := h.components.ListComponents(r.Context())
 		if err != nil {
-			WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+			writeStoreError(w, err, "internal", "Failed to list components")
 			return
 		}
 		if len(existing) >= limit {
@@ -159,8 +172,7 @@ func (h *StatusAdminHandler) HandleCreateComponent(w http.ResponseWriter, r *htt
 		AutoIncident:    req.AutoIncident,
 	}
 	if _, err := h.components.CreateComponent(r.Context(), c); err != nil {
-		slog.Error("failed to create status component", "error", err)
-		WriteError(w, http.StatusInternalServerError, "internal", "Failed to create component")
+		writeStoreError(w, err, "internal", "Failed to create component")
 		return
 	}
 	c.EffectiveStatus = h.statusSvc.DeriveComponentStatus(r.Context(), c)
@@ -175,7 +187,11 @@ func (h *StatusAdminHandler) HandleUpdateComponent(w http.ResponseWriter, r *htt
 		return
 	}
 	existing, err := h.components.GetComponent(r.Context(), id)
-	if err != nil || existing == nil {
+	if err != nil {
+		writeStoreError(w, err, "internal", "Failed to get component")
+		return
+	}
+	if existing == nil {
 		WriteError(w, http.StatusNotFound, "not_found", "Component not found")
 		return
 	}
@@ -258,7 +274,7 @@ func (h *StatusAdminHandler) HandleUpdateComponent(w http.ResponseWriter, r *htt
 	}
 
 	if err := h.components.UpdateComponent(r.Context(), existing); err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to update component")
 		return
 	}
 	existing.DerivedStatus = h.statusSvc.DeriveComponentStatus(r.Context(), existing)
@@ -279,11 +295,11 @@ func (h *StatusAdminHandler) HandleDeleteComponent(w http.ResponseWriter, r *htt
 	}
 	existing, err := h.components.GetComponent(r.Context(), id)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to get component")
 		return
 	}
 	if err := h.components.DeleteComponent(r.Context(), id); err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to delete component")
 		return
 	}
 	h.statusSvc.AnnounceComponentChange(r.Context(), event.StatusComponentDeleted, id, existing != nil && existing.Visible)
@@ -305,7 +321,7 @@ func (h *StatusAdminHandler) HandleListIncidents(w http.ResponseWriter, r *http.
 	}
 	incidents, total, err := h.incidents.ListIncidents(r.Context(), opts)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to list incidents")
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
@@ -351,7 +367,7 @@ func (h *StatusAdminHandler) HandleCreateIncident(w http.ResponseWriter, r *http
 	}
 	id, err := h.incidents.CreateIncident(r.Context(), inc, req.ComponentIDs, req.Message)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to create incident")
 		return
 	}
 	created, _ := h.incidents.GetIncident(r.Context(), id)
@@ -370,7 +386,11 @@ func (h *StatusAdminHandler) HandlePostUpdate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	inc, err := h.incidents.GetIncident(r.Context(), id)
-	if err != nil || inc == nil {
+	if err != nil {
+		writeStoreError(w, err, "internal", "Failed to get incident")
+		return
+	}
+	if inc == nil {
 		WriteError(w, http.StatusNotFound, "not_found", "Incident not found")
 		return
 	}
@@ -397,7 +417,7 @@ func (h *StatusAdminHandler) HandlePostUpdate(w http.ResponseWriter, r *http.Req
 	}
 	updateID, err := h.incidents.CreateUpdate(r.Context(), upd)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to post incident update")
 		return
 	}
 	upd.ID = updateID
@@ -413,7 +433,11 @@ func (h *StatusAdminHandler) HandleUpdateIncident(w http.ResponseWriter, r *http
 		return
 	}
 	inc, err := h.incidents.GetIncident(r.Context(), id)
-	if err != nil || inc == nil {
+	if err != nil {
+		writeStoreError(w, err, "internal", "Failed to get incident")
+		return
+	}
+	if inc == nil {
 		WriteError(w, http.StatusNotFound, "not_found", "Incident not found")
 		return
 	}
@@ -440,9 +464,10 @@ func (h *StatusAdminHandler) HandleUpdateIncident(w http.ResponseWriter, r *http
 		return
 	}
 	if err := h.incidents.UpdateIncident(r.Context(), inc, req.ComponentIDs); err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to update incident")
 		return
 	}
+	h.statusSvc.InvalidatePublicSnapshot()
 	updated, _ := h.incidents.GetIncident(r.Context(), id)
 	if updated != nil {
 		inc = updated
@@ -457,9 +482,10 @@ func (h *StatusAdminHandler) HandleDeleteIncident(w http.ResponseWriter, r *http
 		return
 	}
 	if err := h.incidents.DeleteIncident(r.Context(), id); err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to delete incident")
 		return
 	}
+	h.statusSvc.InvalidatePublicSnapshot()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -473,7 +499,7 @@ func (h *StatusAdminHandler) HandleListMaintenance(w http.ResponseWriter, r *htt
 	}
 	windows, err := h.maintenance.ListMaintenance(r.Context(), statusFilter, limit)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to list maintenance windows")
 		return
 	}
 	WriteJSON(w, http.StatusOK, windows)
@@ -520,9 +546,10 @@ func (h *StatusAdminHandler) HandleCreateMaintenance(w http.ResponseWriter, r *h
 	}
 	id, err := h.maintenance.CreateMaintenance(r.Context(), mw, req.ComponentIDs)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to create maintenance window")
 		return
 	}
+	h.statusSvc.InvalidatePublicSnapshot()
 	created, _ := h.maintenance.GetMaintenance(r.Context(), id)
 	if created != nil {
 		mw = created
@@ -537,7 +564,11 @@ func (h *StatusAdminHandler) HandleUpdateMaintenance(w http.ResponseWriter, r *h
 		return
 	}
 	existing, err := h.maintenance.GetMaintenance(r.Context(), id)
-	if err != nil || existing == nil {
+	if err != nil {
+		writeStoreError(w, err, "internal", "Failed to get maintenance window")
+		return
+	}
+	if existing == nil {
 		WriteError(w, http.StatusNotFound, "not_found", "Maintenance window not found")
 		return
 	}
@@ -586,9 +617,10 @@ func (h *StatusAdminHandler) HandleUpdateMaintenance(w http.ResponseWriter, r *h
 		return
 	}
 	if err := h.maintenance.UpdateMaintenance(r.Context(), existing, req.ComponentIDs); err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to update maintenance window")
 		return
 	}
+	h.statusSvc.InvalidatePublicSnapshot()
 	updated, _ := h.maintenance.GetMaintenance(r.Context(), id)
 	if updated != nil {
 		existing = updated
@@ -609,9 +641,10 @@ func (h *StatusAdminHandler) HandleDeleteMaintenance(w http.ResponseWriter, r *h
 		err = h.maintenance.DeleteMaintenance(r.Context(), id)
 	}
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to delete maintenance window")
 		return
 	}
+	h.statusSvc.InvalidatePublicSnapshot()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -624,7 +657,7 @@ func (h *StatusAdminHandler) componentIDsExist(w http.ResponseWriter, r *http.Re
 		WriteError(w, http.StatusBadRequest, "validation", invalid.Error())
 		return false
 	case err != nil:
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to check components")
 		return false
 	}
 	return true
@@ -635,12 +668,12 @@ func (h *StatusAdminHandler) componentIDsExist(w http.ResponseWriter, r *http.Re
 func (h *StatusAdminHandler) HandleListSubscribers(w http.ResponseWriter, r *http.Request) {
 	subs, err := h.subscribers.ListSubscribers(r.Context())
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to list subscribers")
 		return
 	}
 	stats, err := h.subscribers.GetSubscriberStats(r.Context())
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeStoreError(w, err, "internal", "Failed to count subscribers")
 		return
 	}
 
@@ -669,6 +702,8 @@ func (h *StatusAdminHandler) HandleListSubscribers(w http.ResponseWriter, r *htt
 
 // --- SMTP ---
 
+const smtpTestTimeout = 8 * time.Second // must stay under the 10 s request limit
+
 // HandleTestSmtp sends a test email to the given address through the SMTP server of the environment.
 func (h *StatusAdminHandler) HandleTestSmtp(w http.ResponseWriter, r *http.Request) {
 	if h.mailer == nil {
@@ -687,7 +722,9 @@ func (h *StatusAdminHandler) HandleTestSmtp(w http.ResponseWriter, r *http.Reque
 		WriteError(w, http.StatusBadRequest, "validation", "to must be a valid email address")
 		return
 	}
-	if err := h.mailer.Send(r.Context(), addr.Address, "maintenant SMTP test",
+	ctx, cancel := context.WithTimeout(r.Context(), smtpTestTimeout)
+	defer cancel()
+	if err := h.mailer.Send(ctx, addr.Address, "maintenant SMTP test",
 		"This is a test email from the maintenant status page.\n\n"+
 			"If you received it, subscription confirmations and incident notifications can be delivered.\n"); err != nil {
 		WriteError(w, http.StatusBadGateway, "smtp_failed", err.Error())

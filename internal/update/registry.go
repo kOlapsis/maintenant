@@ -6,9 +6,11 @@ package update
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"runtime"
-	"slices"
+	"strings"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -16,23 +18,77 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
+	"github.com/kolapsis/maintenant/internal/ssrf"
 	"github.com/kolapsis/maintenant/internal/trust"
 )
+
+const registryResponseHeaderTimeout = 30 * time.Second
 
 // RegistryClient wraps go-containerregistry for read-only registry operations.
 type RegistryClient struct {
 	transport http.RoundTripper
+	outbound  http.RoundTripper
+}
+
+const registryLookupTimeout = 2 * time.Second
+
+// destinationGuard refuses a request to an address the probe guard blocks when the dial guard cannot see it: an IP literal, or behind a proxy a name that resolves to one.
+type destinationGuard struct {
+	next   *http.Transport
+	lookup func(ctx context.Context, host string) ([]net.IPAddr, error)
+}
+
+func (g *destinationGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	if ip := g.blocked(req); ip != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, fmt.Errorf("probe guard: blocked connection to %s", ip)
+	}
+	return g.next.RoundTrip(req)
+}
+
+func (g *destinationGuard) blocked(req *http.Request) net.IP {
+	host := req.URL.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if ssrf.IsBlockedForProbe(ip) {
+			return ip
+		}
+		return nil
+	}
+	if g.next.Proxy == nil {
+		return nil
+	}
+	if proxy, err := g.next.Proxy(req); err != nil || proxy == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), registryLookupTimeout)
+	defer cancel()
+	addrs, _ := g.lookup(ctx, host)
+	for _, a := range addrs {
+		if ssrf.IsBlockedForProbe(a.IP) {
+			return a.IP
+		}
+	}
+	return nil
 }
 
 // NewRegistryClient creates a new registry client.
 func NewRegistryClient() *RegistryClient {
-	return &RegistryClient{transport: trust.HTTPTransport()}
+	t := trust.HTTPTransport()
+	t.ResponseHeaderTimeout = registryResponseHeaderTimeout
+	rc := &RegistryClient{transport: t, outbound: t}
+	if !ssrf.ProbeGuardDisabled() {
+		t.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: ssrf.ProbeControl}).DialContext
+		rc.outbound = &destinationGuard{next: t, lookup: net.DefaultResolver.LookupIPAddr}
+	}
+	return rc
 }
 
 func (rc *RegistryClient) remoteOptions() []remote.Option {
 	return []remote.Option{
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),
-		remote.WithTransport(rc.transport),
+		remote.WithTransport(rc.outbound),
 	}
 }
 
@@ -42,7 +98,7 @@ func (rc *RegistryClient) ListTags(ctx context.Context, imageRef string) ([]stri
 	if err != nil {
 		return nil, fmt.Errorf("parse repository %q: %w", imageRef, err)
 	}
-	tags, err := remote.List(repo, rc.remoteOptions()...)
+	tags, err := remote.List(repo, append(rc.remoteOptions(), remote.WithContext(ctx))...)
 	if err != nil {
 		return nil, fmt.Errorf("list tags for %q: %w", imageRef, err)
 	}
@@ -52,12 +108,13 @@ func (rc *RegistryClient) ListTags(ctx context.Context, imageRef string) ([]stri
 // RemoteDigests is what a reference points at in its registry: the digest of that manifest and, for a multi-platform index, the digests of the platform manifests it lists.
 type RemoteDigests struct {
 	Digest    string
-	Platforms []string
+	Platforms map[string]string // digest of each manifest an index lists -> "os/arch[/variant]", empty for an attestation
 }
 
 // Contains reports whether digest names the manifest itself or one of its platform manifests.
 func (d RemoteDigests) Contains(digest string) bool {
-	return digest != "" && (digest == d.Digest || slices.Contains(d.Platforms, digest))
+	_, listed := d.Platforms[digest]
+	return digest != "" && (digest == d.Digest || listed)
 }
 
 // ResolveDigests returns the digests the given image reference resolves to, the same for every platform.
@@ -83,8 +140,13 @@ func (rc *RegistryClient) ResolveDigests(ctx context.Context, imageRef string) (
 	if err != nil {
 		return RemoteDigests{}, fmt.Errorf("read index manifest for %q: %w", imageRef, err)
 	}
+	out.Platforms = make(map[string]string, len(manifest.Manifests))
 	for _, m := range manifest.Manifests {
-		out.Platforms = append(out.Platforms, m.Digest.String())
+		platform := ""
+		if p := m.Platform; p != nil {
+			platform = strings.TrimSuffix(p.OS+"/"+p.Architecture+"/"+p.Variant, "/")
+		}
+		out.Platforms[m.Digest.String()] = platform
 	}
 	return out, nil
 }
@@ -95,7 +157,7 @@ func (rc *RegistryClient) GetManifest(ctx context.Context, imageRef string) (*re
 	if err != nil {
 		return nil, fmt.Errorf("parse reference %q: %w", imageRef, err)
 	}
-	desc, err := remote.Get(ref, rc.remoteOptions()...)
+	desc, err := remote.Get(ref, append(rc.remoteOptions(), remote.WithContext(ctx))...)
 	if err != nil {
 		return nil, fmt.Errorf("get manifest for %q: %w", imageRef, err)
 	}
@@ -108,7 +170,7 @@ func (rc *RegistryClient) GetConfigLabels(ctx context.Context, imageRef string) 
 	if err != nil {
 		return nil, fmt.Errorf("parse reference %q: %w", imageRef, err)
 	}
-	desc, err := remote.Get(ref, rc.remoteOptions()...)
+	desc, err := remote.Get(ref, append(rc.remoteOptions(), remote.WithContext(ctx))...)
 	if err != nil {
 		return nil, fmt.Errorf("get manifest for %q: %w", imageRef, err)
 	}

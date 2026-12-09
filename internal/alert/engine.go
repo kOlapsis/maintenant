@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -60,7 +62,38 @@ type Engine struct {
 
 	// In-memory active alert map for recovery linking and dedup
 	activeAlerts map[activeAlertKey]*Alert
+	silenced     map[activeAlertKey]*Alert // held back by a silence or a maintenance window, guarded by procMu alone
+	unsaved      map[activeAlertKey]Event
+	unrouted     []*routing
+	maxUnrouted  int
+	now          func() time.Time
+	recheckEvery time.Duration
 	mu           sync.RWMutex
+	procMu       sync.Mutex // serializes a store write with the map update that follows it
+	running      sync.WaitGroup
+}
+
+const (
+	defaultSilenceRecheckInterval = 30 * time.Second
+	silencedReloadMaxAge          = 24 * time.Hour
+)
+
+var storeRetryDelays = []time.Duration{100 * time.Millisecond, 500 * time.Millisecond}
+
+func withRetry(ctx context.Context, op func() error) error {
+	err := op()
+	for _, d := range storeRetryDelays {
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(d):
+		}
+		err = op()
+	}
+	return err
 }
 
 // NewEngine creates a new alert engine.
@@ -92,6 +125,11 @@ func NewEngine(d EngineDeps) *Engine {
 		escalator:    noopEscalator{},
 		suppressor:   noopSuppressor{},
 		activeAlerts: make(map[activeAlertKey]*Alert),
+		silenced:     make(map[activeAlertKey]*Alert),
+		unsaved:      make(map[activeAlertKey]Event),
+		maxUnrouted:  notifierWorkerCount * notifierChannelBuffer,
+		now:          time.Now,
+		recheckEvery: defaultSilenceRecheckInterval,
 	}
 }
 
@@ -146,8 +184,11 @@ func (e *Engine) Start(ctx context.Context) {
 	if err := e.reloadActiveAlerts(ctx); err != nil {
 		e.logger.Error("alert engine: failed to reload active alerts", "error", err)
 	}
+	if err := e.reloadSilencedAlerts(ctx); err != nil {
+		e.logger.Error("alert engine: failed to reload silenced alerts", "error", err)
+	}
 
-	go func() {
+	e.running.Go(func() {
 		for {
 			select {
 			case <-ctx.Done():
@@ -159,12 +200,19 @@ func (e *Engine) Start(ctx context.Context) {
 				e.processEvent(ctx, evt)
 			}
 		}
-	}()
+	})
+
+	e.running.Go(func() { e.runSilenceRecheck(ctx) })
 
 	// Start escalation evaluator only when a real Escalator is injected
 	if _, isNoop := e.escalator.(noopEscalator); !isNoop {
-		go e.runEscalationEvaluator(ctx)
+		e.running.Go(func() { e.runEscalationEvaluator(ctx) })
 	}
+}
+
+// Wait blocks until the goroutines of Start have returned, which follows the end of its context.
+func (e *Engine) Wait() {
+	e.running.Wait()
 }
 
 func (e *Engine) runEscalationEvaluator(ctx context.Context) {
@@ -186,8 +234,11 @@ func (e *Engine) runEscalationEvaluator(ctx context.Context) {
 }
 
 func (e *Engine) reloadActiveAlerts(ctx context.Context) error {
-	active, err := e.alertStore.ListActiveAlerts(ctx)
-	if err != nil {
+	var active []*Alert
+	if err := withRetry(ctx, func() (err error) {
+		active, err = e.alertStore.ListActiveAlerts(ctx)
+		return err
+	}); err != nil {
 		return err
 	}
 
@@ -208,21 +259,164 @@ func (e *Engine) reloadActiveAlerts(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine) processEvent(ctx context.Context, evt Event) {
-	if evt.IsRecover {
-		e.processRecovery(ctx, evt)
-		return
+// reloadSilencedAlerts holds back again the recent silenced alerts, leaving the recheck to promote those no longer covered.
+func (e *Engine) reloadSilencedAlerts(ctx context.Context) error {
+	var held []*Alert
+	if err := withRetry(ctx, func() (err error) {
+		held, err = e.alertStore.ListSilencedAlertsSince(ctx, time.Now().Add(-silencedReloadMaxAge))
+		return err
+	}); err != nil {
+		return err
 	}
 
+	e.procMu.Lock()
+	defer e.procMu.Unlock()
+	seen := make(map[activeAlertKey]bool)
+	for _, a := range held {
+		key := keyOf(a)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		e.mu.RLock()
+		_, active := e.activeAlerts[key]
+		e.mu.RUnlock()
+		if active {
+			continue
+		}
+		e.silenced[key] = a
+	}
+
+	e.logger.Info("alert engine: reloaded silenced alerts", "count", len(e.silenced))
+	return nil
+}
+
+func (e *Engine) runSilenceRecheck(ctx context.Context) {
+	ticker := time.NewTicker(e.recheckEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.promoteUncovered(ctx)
+			e.retryStoreFailures(ctx)
+		}
+	}
+}
+
+// retryStoreFailures stores again the events, then routes again the notifications, that a store error left unfinished.
+func (e *Engine) retryStoreFailures(ctx context.Context) {
+	e.procMu.Lock()
+	defer e.procMu.Unlock()
+	for key, evt := range e.unsaved {
+		e.process(ctx, evt)
+		if _, failed := e.unsaved[key]; failed {
+			break
+		}
+	}
+	e.routePending(ctx, nil)
+}
+
+// promoteUncovered promotes every held alert that no silence or maintenance window covers anymore.
+func (e *Engine) promoteUncovered(ctx context.Context) {
+	e.procMu.Lock()
+	defer e.procMu.Unlock()
+	if len(e.silenced) == 0 {
+		return
+	}
+	rules, err := e.silenceStore.GetActiveSilenceRules(ctx)
+	if err != nil {
+		e.logger.Error("alert engine: get silence rules", "error", err)
+		return
+	}
+	for key, a := range e.silenced {
+		covered, err := e.covered(ctx, rules, eventOf(a))
+		if err != nil {
+			e.logger.Error("alert engine: maintenance suppressor error, alert kept silenced", "error", err, "alert_id", a.ID)
+			continue
+		}
+		if !covered {
+			e.promote(ctx, key, a)
+		}
+	}
+}
+
+// promote makes a held alert live, exactly as if it had just fired.
+func (e *Engine) promote(ctx context.Context, key activeAlertKey, a *Alert) {
+	if err := withRetry(ctx, func() error {
+		return e.alertStore.UpdateAlertStatus(ctx, a.ID, StatusActive, nil, nil)
+	}); err != nil {
+		e.logger.Error("alert engine: promote silenced alert", "error", err, "alert_id", a.ID)
+		return
+	}
+	delete(e.silenced, key)
+	a.Status = StatusActive
+	e.logger.Info("silenced alert promoted", "alert_id", a.ID, "entity", a.EntityName)
+	e.fire(ctx, key, a)
+}
+
+// resolveSilenced closes a held alert without notifying anyone, since nothing was ever sent for it.
+func (e *Engine) resolveSilenced(ctx context.Context, key activeAlertKey, a *Alert, at time.Time) {
+	if err := withRetry(ctx, func() error {
+		return e.alertStore.UpdateAlertStatus(ctx, a.ID, StatusResolved, &at, nil)
+	}); err != nil {
+		e.logger.Error("alert engine: resolve silenced alert", "error", err, "alert_id", a.ID)
+		return
+	}
+	delete(e.silenced, key)
+}
+
+// SilencedAlerts returns copies of the alerts a silence or a maintenance window holds back.
+func (e *Engine) SilencedAlerts() []*Alert {
+	e.procMu.Lock()
+	defer e.procMu.Unlock()
+	held := make([]*Alert, 0, len(e.silenced))
+	for _, a := range e.silenced {
+		c := *a
+		held = append(held, &c)
+	}
+	return held
+}
+
+func keyOf(a *Alert) activeAlertKey {
+	return activeAlertKey{Source: a.Source, AlertType: a.AlertType, EntityType: a.EntityType, EntityID: a.EntityID}
+}
+
+func eventOf(a *Alert) Event {
+	return Event{Source: a.Source, AlertType: a.AlertType, EntityType: a.EntityType, EntityID: a.EntityID}
+}
+
+func (e *Engine) processEvent(ctx context.Context, evt Event) {
+	e.procMu.Lock()
+	defer e.procMu.Unlock()
+	e.process(ctx, evt)
+}
+
+// process applies evt under procMu, in place of an event of the same key the store refused, which a recovery
+// first tries to store.
+func (e *Engine) process(ctx context.Context, evt Event) {
 	key := activeAlertKey{
 		Source:     evt.Source,
 		AlertType:  evt.AlertType,
 		EntityType: evt.EntityType,
 		EntityID:   evt.EntityID,
 	}
+	if pending, ok := e.unsaved[key]; ok {
+		delete(e.unsaved, key)
+		if evt.IsRecover {
+			e.process(ctx, pending)
+			delete(e.unsaved, key)
+		}
+	}
+
+	if evt.IsRecover {
+		e.processRecovery(ctx, evt)
+		return
+	}
 
 	// Dedup: skip if there's already an active alert for this key,
-	// unless the new event has a higher severity (escalation).
+	// unless the new event has a higher severity (escalation) or is a reminder.
 	e.mu.RLock()
 	existing, exists := e.activeAlerts[key]
 	e.mu.RUnlock()
@@ -243,7 +437,7 @@ func (e *Engine) processEvent(ctx context.Context, evt Event) {
 				"incoming_entity", evt.EntityName,
 			)
 		}
-		if severityRank(evt.Severity) > severityRank(existing.Severity) {
+		if severityRank(evt.Severity) > severityRank(existing.Severity) || evt.Renotify {
 			e.escalateAlert(ctx, existing, evt)
 		} else {
 			e.logger.Debug("alert: dedup, skipping duplicate",
@@ -252,6 +446,21 @@ func (e *Engine) processEvent(ctx context.Context, evt Event) {
 				"entity_type", evt.EntityType,
 				"entity_id", evt.EntityID,
 			)
+		}
+		return
+	}
+
+	// Check silence rules before persisting
+	silenced := e.checkSilenceRules(ctx, evt)
+
+	if held, ok := e.silenced[key]; ok {
+		if severityRank(evt.Severity) > severityRank(held.Severity) || evt.Renotify {
+			if err := e.refreshAlert(ctx, held, evt); err != nil {
+				e.logger.Error("alert engine: refresh silenced alert", "error", err, "alert_id", held.ID)
+			}
+		}
+		if !silenced {
+			e.promote(ctx, key, held)
 		}
 		return
 	}
@@ -278,8 +487,6 @@ func (e *Engine) processEvent(ctx context.Context, evt Event) {
 		FiredAt:    evt.Timestamp,
 	}
 
-	// Check silence rules before persisting
-	silenced := e.checkSilenceRules(ctx, evt)
 	if silenced {
 		a.Status = StatusSilenced
 		e.logger.Debug("alert: silenced by rule",
@@ -291,40 +498,47 @@ func (e *Engine) processEvent(ctx context.Context, evt Event) {
 	}
 
 	// Persist the alert
-	id, err := e.alertStore.InsertAlert(ctx, a)
-	if err != nil {
-		e.logger.Error("alert engine: persist alert", "error", err)
+	var id string
+	if err := withRetry(ctx, func() (err error) {
+		id, err = e.alertStore.InsertAlert(ctx, a)
+		return err
+	}); err != nil {
+		e.logger.Error("alert engine: persist alert, retried at the next pass", "error", err)
+		e.unsaved[key] = evt
 		return
 	}
 	a.ID = id
 
-	// Track active alert (only if not silenced)
-	if !silenced {
-		e.mu.Lock()
-		e.activeAlerts[key] = a
-		e.mu.Unlock()
+	if silenced {
+		e.silenced[key] = a
+		e.broadcastAlert(a, true)
+		return
 	}
+	e.fire(ctx, key, a)
+}
+
+// fire makes a stored alert live: tracked, broadcast, handed to the escalator and notified.
+func (e *Engine) fire(ctx context.Context, key activeAlertKey, a *Alert) {
+	e.mu.Lock()
+	e.activeAlerts[key] = a
+	e.mu.Unlock()
 
 	// SSE broadcast
-	e.broadcastAlert(a, silenced)
+	e.broadcastAlert(a, false)
 
 	// Notify the escalator that a new alert is live so it can start any
-	// matching policy runs. Skipped for silenced alerts (suppressed by rule).
-	if !silenced {
-		if err := e.escalator.OnAlertCreated(ctx, a); err != nil {
-			e.logger.ErrorContext(ctx, "alert engine: OnAlertCreated hook error", "error", err, "alert_id", a.ID)
-		}
+	// matching policy runs.
+	if err := e.escalator.OnAlertCreated(ctx, a); err != nil {
+		e.logger.ErrorContext(ctx, "alert engine: OnAlertCreated hook error", "error", err, "alert_id", a.ID)
 	}
 
-	// Dispatch notifications (only if not silenced)
-	if !silenced && e.notifier != nil {
-		e.dispatchNotifications(ctx, a, a)
+	if e.notifier != nil {
+		e.dispatchNotifications(ctx, a, a, EventFired)
 	}
 }
 
-func (e *Engine) escalateAlert(ctx context.Context, existing *Alert, evt Event) {
-	oldSeverity := existing.Severity
-
+// refreshAlert rewrites a stored alert to the latest event, then its copy in memory.
+func (e *Engine) refreshAlert(ctx context.Context, a *Alert, evt Event) error {
 	// Refresh the record to the escalating event in full — severity, message AND
 	// entity name/details — so an escalation can never leave a record mixing two
 	// events' fields. EntityID/EntityType are part of the dedup key and therefore
@@ -335,37 +549,43 @@ func (e *Engine) escalateAlert(ctx context.Context, existing *Alert, evt Event) 
 			detailsJSON = string(b)
 		}
 	}
-	existing.Severity = evt.Severity
-	existing.Message = evt.Message
-	existing.EntityName = evt.EntityName
-	existing.Details = detailsJSON
+	if err := withRetry(ctx, func() error {
+		return e.alertStore.UpdateAlertOnEscalation(ctx, a.ID, evt.Severity, evt.Message, evt.EntityName, detailsJSON)
+	}); err != nil {
+		return err
+	}
+	a.Severity = evt.Severity
+	a.Message = evt.Message
+	a.EntityName = evt.EntityName
+	a.Details = detailsJSON
+	return nil
+}
 
-	if err := e.alertStore.UpdateAlertOnEscalation(ctx, existing.ID, evt.Severity, evt.Message, evt.EntityName, detailsJSON); err != nil {
+func (e *Engine) escalateAlert(ctx context.Context, existing *Alert, evt Event) {
+	oldSeverity := existing.Severity
+	raised := severityRank(evt.Severity) > severityRank(oldSeverity)
+
+	if err := e.refreshAlert(ctx, existing, evt); err != nil {
 		e.logger.Error("alert engine: escalate", "error", err, "alert_id", existing.ID)
 		return
 	}
+
 	if stored, err := e.alertStore.GetAlert(ctx, existing.ID); err != nil {
 		e.logger.Error("alert engine: reload escalated alert", "error", err, "alert_id", existing.ID)
 	} else if stored != nil {
 		existing.AcknowledgedAt, existing.AcknowledgedBy = stored.AcknowledgedAt, stored.AcknowledgedBy
 	}
 
-	e.mu.Lock()
-	key := activeAlertKey{
-		Source:     existing.Source,
-		AlertType:  existing.AlertType,
-		EntityType: existing.EntityType,
-		EntityID:   existing.EntityID,
+	if raised {
+		e.logger.Warn("alert escalated",
+			"alert_id", existing.ID,
+			"entity", existing.EntityName,
+			"from", oldSeverity,
+			"to", evt.Severity,
+		)
+	} else if existing.AcknowledgedAt != nil {
+		return
 	}
-	e.activeAlerts[key] = existing
-	e.mu.Unlock()
-
-	e.logger.Warn("alert escalated",
-		"alert_id", existing.ID,
-		"entity", existing.EntityName,
-		"from", oldSeverity,
-		"to", evt.Severity,
-	)
 
 	// Broadcast the escalation and dispatch notifications at the new severity
 	e.broadcastAlert(existing, false)
@@ -373,7 +593,7 @@ func (e *Engine) escalateAlert(ctx context.Context, existing *Alert, evt Event) 
 	// Re-evaluate escalation policies: a higher severity may match policies
 	// that did not at the previous level. The escalator dedupes per
 	// (alert, policy) so existing runs continue untouched.
-	if existing.AcknowledgedAt == nil {
+	if raised && existing.AcknowledgedAt == nil {
 		if err := e.escalator.OnAlertCreated(ctx, existing); err != nil {
 			e.logger.ErrorContext(ctx, "alert engine: OnAlertCreated hook error", "error", err, "alert_id", existing.ID)
 		}
@@ -381,8 +601,12 @@ func (e *Engine) escalateAlert(ctx context.Context, existing *Alert, evt Event) 
 
 	if e.notifier != nil {
 		payload := *existing
-		payload.Message = fmt.Sprintf("Severity raised from %s to %s: %s", oldSeverity, existing.Severity, existing.Message)
-		e.dispatchNotifications(ctx, existing, &payload)
+		eventType := EventReminder
+		if raised {
+			payload.Message = fmt.Sprintf("Severity raised from %s to %s: %s", oldSeverity, existing.Severity, existing.Message)
+			eventType = EventSeverityRaised
+		}
+		e.dispatchNotifications(ctx, existing, &payload, eventType)
 	}
 }
 
@@ -416,11 +640,11 @@ func (e *Engine) Acknowledge(ctx context.Context, id, by string) (*Alert, error)
 	a.AcknowledgedAt = &at
 	a.AcknowledgedBy = by
 
-	if e.broadcaster != nil {
-		e.broadcaster.Broadcast(event.AlertAcknowledged, a)
-	}
 	if err := e.escalator.OnAlertAcknowledged(ctx, id, Acknowledgment{By: by, At: at}); err != nil {
 		e.logger.ErrorContext(ctx, "alert engine: OnAlertAcknowledged hook error", "error", err, "alert_id", id)
+	}
+	if e.broadcaster != nil {
+		e.broadcaster.Broadcast(event.AlertAcknowledged, a)
 	}
 	return a, nil
 }
@@ -447,15 +671,15 @@ func (e *Engine) processRecovery(ctx context.Context, evt Event) {
 		EntityID:   evt.EntityID,
 	}
 
-	// Find the active alert to resolve
-	e.mu.Lock()
+	e.mu.RLock()
 	activeAlert, exists := e.activeAlerts[key]
-	if exists {
-		delete(e.activeAlerts, key)
-	}
-	e.mu.Unlock()
+	e.mu.RUnlock()
 
 	if !exists {
+		if held, ok := e.silenced[key]; ok {
+			e.resolveSilenced(ctx, key, held, evt.Timestamp)
+			return
+		}
 		e.logger.Debug("alert: recovery without active alert",
 			"source", evt.Source,
 			"alert_type", evt.AlertType,
@@ -487,18 +711,28 @@ func (e *Engine) processRecovery(ctx context.Context, evt Event) {
 		FiredAt:    evt.Timestamp,
 	}
 
-	recoveryID, err := e.alertStore.InsertAlert(ctx, recoveryAlert)
-	if err != nil {
-		e.logger.Error("alert engine: persist recovery", "error", err)
+	var recoveryID string
+	if err := withRetry(ctx, func() (err error) {
+		recoveryID, err = e.alertStore.InsertAlert(ctx, recoveryAlert)
+		return err
+	}); err != nil {
+		e.logger.Error("alert engine: persist recovery", "error", err, "alert_id", activeAlert.ID)
 		return
 	}
 	recoveryAlert.ID = recoveryID
 
 	// Resolve the original alert
 	now := evt.Timestamp
-	if err := e.alertStore.UpdateAlertStatus(ctx, activeAlert.ID, StatusResolved, &now, &recoveryID); err != nil {
-		e.logger.Error("alert engine: resolve original alert", "error", err)
+	if err := withRetry(ctx, func() error {
+		return e.alertStore.UpdateAlertStatus(ctx, activeAlert.ID, StatusResolved, &now, &recoveryID)
+	}); err != nil {
+		e.logger.Error("alert engine: resolve original alert", "error", err, "alert_id", activeAlert.ID)
+		return
 	}
+
+	e.mu.Lock()
+	delete(e.activeAlerts, key)
+	e.mu.Unlock()
 
 	if err := e.escalator.OnAlertResolved(ctx, activeAlert.ID, now); err != nil {
 		e.logger.ErrorContext(ctx, "alert engine: OnAlertResolved hook error", "error", err, "alert_id", activeAlert.ID)
@@ -517,7 +751,7 @@ func (e *Engine) processRecovery(ctx context.Context, evt Event) {
 		payload := *activeAlert
 		payload.Message = evt.Message
 		payload.Severity = evt.Severity
-		e.dispatchNotifications(ctx, activeAlert, &payload)
+		e.dispatchNotifications(ctx, activeAlert, &payload, EventResolved)
 	}
 }
 
@@ -531,7 +765,15 @@ func (e *Engine) checkSilenceRules(ctx context.Context, evt Event) bool {
 		e.logger.Error("alert engine: get silence rules", "error", err)
 		return false
 	}
+	covered, err := e.covered(ctx, rules, evt)
+	if err != nil {
+		e.logger.Error("alert engine: maintenance suppressor error", "error", err)
+	}
+	return covered
+}
 
+// covered reports whether one of rules or a maintenance window covers the event's entity.
+func (e *Engine) covered(ctx context.Context, rules []*SilenceRule, evt Event) (bool, error) {
 	for _, rule := range rules {
 		if matchesSilenceRule(rule, evt) {
 			e.logger.Debug("alert: silence rule matched",
@@ -539,24 +781,23 @@ func (e *Engine) checkSilenceRules(ctx context.Context, evt Event) bool {
 				"source", evt.Source,
 				"entity_type", evt.EntityType,
 			)
-			return true
+			return true, nil
 		}
 	}
 
 	// Consult maintenance suppressor extension (Pro: calendar-based suppression)
 	suppressed, err := e.suppressor.IsSuppressed(ctx, evt.Source, evt.EntityType, evt.EntityID)
 	if err != nil {
-		e.logger.Error("alert engine: maintenance suppressor error", "error", err)
-	} else if suppressed {
+		return false, err
+	}
+	if suppressed {
 		e.logger.Debug("alert: suppressed by maintenance window",
 			"source", evt.Source,
 			"entity_type", evt.EntityType,
 			"entity_id", evt.EntityID,
 		)
-		return true
 	}
-
-	return false
+	return suppressed, nil
 }
 
 func matchesSilenceRule(rule *SilenceRule, evt Event) bool {
@@ -583,63 +824,217 @@ func matchesSilenceRule(rule *SilenceRule, evt Event) bool {
 	return true
 }
 
-// dispatchNotifications matches triggers and the entity router against routeBy,
-// then delivers payload (they differ only for recoveries).
-func (e *Engine) dispatchNotifications(ctx context.Context, routeBy *Alert, payload *Alert) {
+// dispatchNotifications routes payload by the triggers matching routeBy (they differ only for recoveries), after
+// the notifications of the same alert a store error left to route.
+func (e *Engine) dispatchNotifications(ctx context.Context, routeBy *Alert, payload *Alert, eventType string) {
 	if e.channelStore == nil || e.notifier == nil {
 		return
 	}
-
-	dispatched := make(map[string]bool)
-
-	// Resolve channels from active alert triggers.
-	if e.triggerStore != nil {
-		triggers, err := e.triggerStore.ListEnabledTriggers(ctx)
-		if err != nil {
-			e.logger.Error("alert engine: list triggers", "error", err)
-		}
-		for _, t := range triggers {
-			if !matchesTrigger(t, routeBy) {
-				continue
-			}
-			for _, chID := range t.ChannelIDs {
-				if dispatched[chID] {
-					continue
-				}
-				ch, chErr := e.channelStore.GetChannel(ctx, chID)
-				if chErr != nil {
-					e.logger.Error("alert engine: get trigger channel", "error", chErr, "channel_id", chID)
-					continue
-				}
-				if ch == nil || !ch.Enabled {
-					continue
-				}
-				dispatched[chID] = true
-				e.enqueueDelivery(ctx, ch, payload)
-			}
-		}
+	by, sent := *routeBy, *payload
+	r := &routing{routeBy: &by, payload: &sent, eventType: eventType, since: e.now(), done: map[string]bool{}, unread: map[string]bool{}}
+	e.unrouted = append(e.unrouted, r)
+	e.routePending(ctx, r)
+	if n := len(e.unrouted); n > e.maxUnrouted {
+		e.giveUp(e.unrouted[n-1], "alert engine: notification dropped, too many waiting for the store")
+		e.unrouted = e.unrouted[:n-1]
 	}
 }
 
-func (e *Engine) enqueueDelivery(ctx context.Context, ch *NotificationChannel, a *Alert) {
+type routing struct {
+	routeBy, payload *Alert
+	eventType        string
+	since            time.Time
+	done, unread     map[string]bool
+}
+
+func (e *Engine) giveUp(r *routing, msg string) {
+	e.logger.Error(msg, "alert_id", r.routeBy.ID, "event_type", r.eventType, "unread_channel_ids", slices.Sorted(maps.Keys(r.unread)))
+}
+
+// routePending routes the notifications waiting for the store, only those of fresh's alert when fresh is set, each
+// alert's in the order they were dispatched.
+func (e *Engine) routePending(ctx context.Context, fresh *routing) {
+	p := &routePass{e: e, ctx: ctx, fresh: fresh, unreadable: map[string]bool{}}
+	waiting := map[string]bool{}
+	left := e.unrouted[:0]
+	for _, r := range e.unrouted {
+		id := r.routeBy.ID
+		if (fresh != nil && id != fresh.routeBy.ID) || waiting[id] {
+			left = append(left, r)
+			continue
+		}
+		if r != fresh {
+			if e.now().Sub(r.since) > deliveryMaxAge {
+				e.giveUp(r, "alert engine: notification dropped, not routed within 24 hours")
+				continue
+			}
+			if reason := p.obsolete(r); reason != "" {
+				e.logger.Info("alert engine: notification dropped, "+reason, "alert_id", id, "event_type", r.eventType)
+				continue
+			}
+			if r.eventType == EventFired && p.covered(r.routeBy) {
+				waiting[id] = true
+				left = append(left, r)
+				continue
+			}
+		}
+		if !p.route(r) {
+			left = append(left, r)
+		}
+	}
+	e.unrouted = left
+}
+
+// routePass is one routing pass: a failed read is not repeated in it, and a check it cannot read lets the
+// notification go, as it would a fresh one.
+type routePass struct {
+	e                     *Engine
+	ctx                   context.Context
+	fresh                 *routing
+	triggers              []*AlertTrigger
+	triggersErr           error
+	triggersRead          bool
+	unreadable            map[string]bool
+	rules                 []*SilenceRule
+	rulesRead, noCoverage bool
+	noAlertReads          bool
+}
+
+func (p *routePass) try(op func() error) error {
+	if p.fresh != nil {
+		return withRetry(p.ctx, op)
+	}
+	return op()
+}
+
+// obsolete says why r should no longer go out: its alert resolved, removed or acknowledged since it was dispatched.
+func (p *routePass) obsolete(r *routing) string {
+	if r.eventType == EventResolved {
+		return ""
+	}
+	p.e.mu.RLock()
+	live, ok := p.e.activeAlerts[keyOf(r.routeBy)]
+	p.e.mu.RUnlock()
+	if !ok || live.ID != r.routeBy.ID {
+		return "alert no longer active"
+	}
+	if r.eventType == EventSeverityRaised || p.noAlertReads {
+		return ""
+	}
+	stored, err := p.e.alertStore.GetAlert(p.ctx, r.routeBy.ID)
+	if err != nil {
+		p.e.logger.Warn("alert engine: alert unreadable, notification routed as unacknowledged", "error", err, "alert_id", r.routeBy.ID)
+		p.noAlertReads = true
+		return ""
+	}
+	if stored != nil && stored.AcknowledgedAt != nil {
+		return "alert acknowledged"
+	}
+	return ""
+}
+
+func (p *routePass) covered(a *Alert) bool {
+	if p.noCoverage {
+		return false
+	}
+	if !p.rulesRead {
+		p.rulesRead = true
+		rules, err := p.e.silenceStore.GetActiveSilenceRules(p.ctx)
+		if err != nil {
+			p.e.logger.Error("alert engine: get silence rules", "error", err)
+			p.noCoverage = true
+			return false
+		}
+		p.rules = rules
+	}
+	covered, err := p.e.covered(p.ctx, p.rules, eventOf(a))
+	if err != nil {
+		p.e.logger.Error("alert engine: maintenance suppressor error", "error", err)
+		p.noCoverage = true
+	}
+	return covered
+}
+
+// route hands r to every channel of the triggers matching it that it has not reached yet, and reports whether
+// every one could be read.
+func (p *routePass) route(r *routing) bool {
+	if !p.triggersRead {
+		p.triggersRead = true
+		p.triggersErr = p.try(func() (err error) {
+			p.triggers, err = p.e.triggerStore.ListEnabledTriggers(p.ctx)
+			return err
+		})
+		if p.triggersErr != nil {
+			p.e.logger.Warn("alert engine: alert triggers unreadable, notifications routed at the next pass", "error", p.triggersErr, "alert_id", r.routeBy.ID)
+		}
+	}
+	if p.triggersErr != nil {
+		return false
+	}
+	complete := true
+	for _, t := range p.triggers {
+		if !matchesTrigger(t, r.routeBy) {
+			continue
+		}
+		for _, chID := range t.ChannelIDs {
+			if r.done[chID] {
+				continue
+			}
+			ch, ok := p.channel(chID, r.routeBy.ID)
+			if !ok {
+				r.unread[chID] = true
+				complete = false
+				continue
+			}
+			delete(r.unread, chID)
+			if ch == nil || !ch.Enabled {
+				continue
+			}
+			r.done[chID] = true
+			p.e.enqueueDelivery(p.ctx, ch, r.payload, r.eventType)
+		}
+	}
+	return complete
+}
+
+// channel reads a channel, except one that already failed to read in this pass.
+func (p *routePass) channel(id, alertID string) (*NotificationChannel, bool) {
+	if p.unreadable[id] {
+		return nil, false
+	}
+	var ch *NotificationChannel
+	if err := p.try(func() (err error) {
+		ch, err = p.e.channelStore.GetChannel(p.ctx, id)
+		return err
+	}); err != nil {
+		p.e.logger.Warn("alert engine: channel unreadable, its notifications routed at the next pass", "error", err, "alert_id", alertID, "channel_id", id)
+		p.unreadable[id] = true
+		return nil, false
+	}
+	return ch, true
+}
+
+func (e *Engine) enqueueDelivery(ctx context.Context, ch *NotificationChannel, a *Alert, eventType string) {
+	snapshot := *a // the engine keeps mutating a (escalation, recovery) while the job waits in the queue
 	delivery := &NotificationDelivery{
 		AlertID:   a.ID,
 		ChannelID: ch.ID,
+		EventType: eventType,
 		Status:    DeliveryPending,
+		Payload:   &snapshot,
 	}
-	deliveryID, err := e.channelStore.InsertDelivery(ctx, delivery)
-	if err != nil {
-		e.logger.Error("alert engine: create delivery", "error", err, "channel_id", ch.ID)
-		return
+	if err := withRetry(ctx, func() (err error) {
+		delivery.ID, err = e.channelStore.InsertDelivery(ctx, delivery)
+		return err
+	}); err != nil {
+		e.logger.Error("alert engine: create delivery, sending it without a record", "error", err, "channel_id", ch.ID, "alert_id", a.ID)
 	}
-	delivery.ID = deliveryID
 
 	e.logger.Debug("alert: dispatching notification",
 		"channel_id", ch.ID,
 		"channel_type", ch.Type,
 		"alert_id", a.ID,
 	)
-	snapshot := *a // the engine keeps mutating a (escalation, recovery) while the job waits in the queue
 	e.notifier.Enqueue(NotificationJob{
 		Delivery: delivery,
 		Channel:  ch,
@@ -779,23 +1174,30 @@ func alertToMap(a *Alert) map[string]interface{} {
 // container is destroyed). This prevents stale alerts from accumulating when
 // containers are recreated with new internal IDs.
 func (e *Engine) ResolveByEntity(ctx context.Context, entityType string, entityID string) {
+	e.procMu.Lock()
+	defer e.procMu.Unlock()
 	now := time.Now()
 
-	e.mu.Lock()
-	var toResolve []*Alert
+	e.mu.RLock()
+	toResolve := make(map[activeAlertKey]*Alert)
 	for key, a := range e.activeAlerts {
 		if key.EntityType == entityType && key.EntityID == entityID {
-			toResolve = append(toResolve, a)
-			delete(e.activeAlerts, key)
+			toResolve[key] = a
 		}
 	}
-	e.mu.Unlock()
+	e.mu.RUnlock()
 
-	for _, a := range toResolve {
-		if err := e.alertStore.UpdateAlertStatus(ctx, a.ID, StatusResolved, &now, nil); err != nil {
+	for key, a := range toResolve {
+		if err := withRetry(ctx, func() error {
+			return e.alertStore.UpdateAlertStatus(ctx, a.ID, StatusResolved, &now, nil)
+		}); err != nil {
 			e.logger.Error("alert engine: resolve on entity removal", "error", err, "alert_id", a.ID)
 			continue
 		}
+		e.mu.Lock()
+		delete(e.activeAlerts, key)
+		e.mu.Unlock()
+		e.unrouted = slices.DeleteFunc(e.unrouted, func(r *routing) bool { return r.routeBy.ID == a.ID })
 		if err := e.escalator.OnAlertResolved(ctx, a.ID, now); err != nil {
 			e.logger.ErrorContext(ctx, "alert engine: OnAlertResolved hook error", "error", err, "alert_id", a.ID)
 		}
@@ -807,6 +1209,17 @@ func (e *Engine) ResolveByEntity(ctx context.Context, entityType string, entityI
 			"entity_type", entityType,
 			"entity_id", entityID,
 		)
+	}
+
+	for key, a := range e.silenced {
+		if key.EntityType == entityType && key.EntityID == entityID {
+			e.resolveSilenced(ctx, key, a, now)
+		}
+	}
+	for key := range e.unsaved {
+		if key.EntityType == entityType && key.EntityID == entityID {
+			delete(e.unsaved, key)
+		}
 	}
 }
 

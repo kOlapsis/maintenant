@@ -77,7 +77,7 @@ func (e *ProEnricher) enrichChangelog(ctx context.Context, r *update.UpdateResul
 	}
 
 	// Update the stored record
-	u, err := e.store.GetImageUpdateByContainer(ctx, r.ContainerID)
+	u, err := e.store.GetAgentImageUpdate(ctx, r.AgentID, r.ContainerID)
 	if err != nil || u == nil {
 		return
 	}
@@ -99,6 +99,7 @@ func (e *ProEnricher) enrichCVEs(ctx context.Context, r *update.UpdateResult) []
 	if query == nil {
 		e.logger.Debug("cve: no ecosystem mapping", "container", r.ContainerName, "image", r.Image)
 		e.recordEvaluation(ctx, r, &update.CVEEvaluation{Status: update.CVEUnsupported})
+		e.resolveOtherCVEs(ctx, r, nil)
 		return nil
 	}
 
@@ -123,19 +124,16 @@ func (e *ProEnricher) enrichCVEs(ctx context.Context, r *update.UpdateResult) []
 	})
 
 	entries := cveResults[r.ContainerID]
-	if len(entries) == 0 {
-		e.logger.Debug("cve: no vulnerabilities found", "container", r.ContainerName)
-		return nil
-	}
-
-	e.logger.Info("cve: vulnerabilities found",
-		"container", r.ContainerName, "count", len(entries))
+	e.logger.Debug("cve: evaluated", "container", r.ContainerName, "count", len(entries))
 
 	var cves []*update.ContainerCVE
+	keep := make([]string, 0, len(entries))
 	now := time.Now()
 	for _, entry := range entries {
+		keep = append(keep, entry.CVEID)
 		cve := &update.ContainerCVE{
 			ContainerID:     r.ContainerID,
+			AgentID:         r.AgentID,
 			CVEID:           entry.CVEID,
 			Severity:        entry.Severity,
 			CVSSScore:       entry.CVSSScore,
@@ -149,8 +147,15 @@ func (e *ProEnricher) enrichCVEs(ctx context.Context, r *update.UpdateResult) []
 		}
 		cves = append(cves, cve)
 	}
+	e.resolveOtherCVEs(ctx, r, keep)
 
 	return cves
+}
+
+func (e *ProEnricher) resolveOtherCVEs(ctx context.Context, r *update.UpdateResult, keep []string) {
+	if err := e.store.ResolveContainerCVEs(ctx, r.AgentID, r.ContainerID, keep); err != nil {
+		e.logger.Warn("cve: failed to close the CVEs no longer found", "container", r.ContainerName, "error", err)
+	}
 }
 
 func (e *ProEnricher) resolveCVEQuery(ctx context.Context, r *update.UpdateResult) *ImageCVEQuery {
@@ -158,19 +163,22 @@ func (e *ProEnricher) resolveCVEQuery(ctx context.Context, r *update.UpdateResul
 		return nil
 	}
 	resolved := e.ecosystem.Resolve(ctx, r.Image, r.CurrentTag, r.CurrentDigest, nil)
-	if resolved == nil {
+	version, full := update.ReleaseVersion(r.CurrentTag)
+	// An image tag is not the version of a distribution package, so only a module versioned like its image is asked.
+	if resolved == nil || resolved.Ecosystem != goEcosystem || !full {
 		return nil
 	}
 	return &ImageCVEQuery{
 		ContainerID: r.ContainerID,
 		PackageName: resolved.PackageName,
 		Ecosystem:   resolved.Ecosystem,
-		Version:     r.CurrentTag,
+		Version:     version,
 	}
 }
 
 func (e *ProEnricher) recordEvaluation(ctx context.Context, r *update.UpdateResult, eval *update.CVEEvaluation) {
 	eval.ContainerID = r.ContainerID
+	eval.AgentID = r.AgentID
 	eval.EvaluatedAt = time.Now()
 	if err := e.store.UpsertCVEEvaluation(ctx, eval); err != nil {
 		e.logger.Warn("cve: failed to persist evaluation", "container", r.ContainerName, "error", err)
@@ -190,7 +198,7 @@ func (e *ProEnricher) enrichRisk(ctx context.Context, r *update.UpdateResult, cv
 		return
 	}
 
-	u, err := e.store.GetImageUpdateByContainer(ctx, r.ContainerID)
+	u, err := e.store.GetAgentImageUpdate(ctx, r.AgentID, r.ContainerID)
 	if err != nil || u == nil {
 		return
 	}
@@ -200,32 +208,22 @@ func (e *ProEnricher) enrichRisk(ctx context.Context, r *update.UpdateResult, cv
 		e.logger.Warn("enricher: failed to read risk context", "container", r.ContainerName, "error", err)
 	}
 
-	score := e.risk.CalculateScore(u, cves, riskCtx)
-
-	// The Pro score must never downgrade below the CE baseline (semver-based).
-	// CE users see BaseRiskScore; Pro enrichment can only raise it with CVE/context data.
-	baseScore := update.BaseRiskScore(u.UpdateType)
-	if score.Score < baseScore {
-		e.logger.Debug("risk score floored to CE baseline",
-			"container", r.ContainerName,
-			"pro_score", score.Score, "base_score", baseScore)
-		score.Score = baseScore
-		score.Level = update.RiskLevelFromScore(baseScore)
-		score.Factors["baseline"] = update.RiskFactor{Label: string(u.UpdateType) + "_floor", Score: baseScore}
-	}
+	score := e.risk.CalculateScore(r, cves, riskCtx)
 
 	e.logger.Debug("risk score calculated",
 		"container", r.ContainerName, "score", score.Score, "level", score.Level)
 
-	// Update stored record
 	u.RiskScore = score.Score
 	if err := e.store.UpdateImageUpdate(ctx, u); err != nil {
 		e.logger.Warn("enricher: failed to persist risk score", "container", r.ContainerName, "error", err)
+	} else {
+		r.RiskScore = score.Score
 	}
 
 	// Record history
 	record := &update.RiskScoreRecord{
 		ContainerID: r.ContainerID,
+		AgentID:     r.AgentID,
 		Score:       score.Score,
 		FactorsJSON: FactorsToJSON(score.Factors),
 		RecordedAt:  time.Now(),

@@ -75,6 +75,9 @@ var (
 
 // New creates a Server. Call Start to begin accepting connections.
 func New(deps Deps) *Server {
+	if deps.Sessions != nil && deps.Dispatcher != nil {
+		deps.Sessions.rejectedEvents = deps.Dispatcher.RejectedEvents
+	}
 	return &Server{
 		impl: &ingestImpl{deps: deps, perIP: ratelimit.New(attemptsPerMinute/60.0, attemptsBurst, nil)},
 		deps: deps,
@@ -104,6 +107,7 @@ func (s *Server) Start(ctx context.Context, listen string, tlsCfg *tls.Config) e
 		grpc.MaxRecvMsgSize(maxRecvMsgSize),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
 		grpc.ConnectionTimeout(connectionTimeout),
+		grpc.WaitForHandlers(true),
 	}
 	if s.deps.DemoMode {
 		opts = append(opts,
@@ -137,6 +141,23 @@ func (s *Server) Start(ctx context.Context, listen string, tlsCfg *tls.Config) e
 	}()
 
 	return nil
+}
+
+// Stop closes every agent stream and waits, within ctx, for their handlers to return.
+func (s *Server) Stop(ctx context.Context) {
+	if s.grpc == nil {
+		return
+	}
+	stopped := make(chan struct{})
+	go func() {
+		s.grpc.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		s.deps.Logger.Warn("agentserver: agent handlers still running at shutdown")
+	}
 }
 
 var errDemoMode = grpcstatus.Error(codes.PermissionDenied, "demo mode: this server does not accept agents")
@@ -180,8 +201,7 @@ func recoveryStreamInterceptor(logger *slog.Logger) grpc.StreamServerInterceptor
 	}
 }
 
-// StartTokenGC launches a background goroutine that purges unconsumed enrollment
-// tokens older than 7 days. It ticks every hour until ctx is cancelled.
+// StartTokenGC purges stale enrollment tokens every hour until ctx is cancelled.
 func (s *Server) StartTokenGC(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(time.Hour)

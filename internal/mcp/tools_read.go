@@ -6,11 +6,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/kolapsis/maintenant/internal/agentproto"
 	"github.com/kolapsis/maintenant/internal/alert"
 	"github.com/kolapsis/maintenant/internal/certificate"
 	"github.com/kolapsis/maintenant/internal/container"
@@ -18,6 +21,7 @@ import (
 	"github.com/kolapsis/maintenant/internal/eol"
 	"github.com/kolapsis/maintenant/internal/extension"
 	"github.com/kolapsis/maintenant/internal/heartbeat"
+	"github.com/kolapsis/maintenant/internal/redact"
 	"github.com/kolapsis/maintenant/internal/uid"
 	"github.com/kolapsis/maintenant/internal/update"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -69,7 +73,7 @@ func registerReadTools(server *gomcp.Server, svc *Services) {
 
 	addTool(server, svc, &gomcp.Tool{
 		Name:        "get_container",
-		Description: "Get one container by its internal id (from list_containers), archived ones included, with its state-transition history newest first: previous and new state, health, exit code and a log snippet. An unknown id returns a not-found error. Use get_container_logs for its current output.",
+		Description: "Get one container by its internal id (from list_containers), archived ones included, with its 20 latest state transitions newest first: previous and new state, health, exit code and a log snippet. An unknown id returns a not-found error. Use get_container_logs for its current output.",
 		Annotations: &gomcp.ToolAnnotations{ReadOnlyHint: true},
 	}, getContainerHandler(svc))
 
@@ -123,7 +127,7 @@ func registerReadTools(server *gomcp.Server, svc *Services) {
 
 	addTool(server, svc, &gomcp.Tool{
 		Name:        "get_updates",
-		Description: "List available image updates for monitored containers (current and latest version, update type, risk_score, changelog), and the operating system of every monitored host with its end-of-support status (supported, ending_soon, ended, unknown, untracked) and dates. Takes no filter. Use list_risk_scores for risk levels and list_cve for vulnerabilities.",
+		Description: "List available image updates for monitored containers (current and latest version, major_tag when a newer major exists beyond the latest version, update type, risk_score, changelog), and the operating system of every monitored host with its end-of-support status (supported, ending_soon, ended, unknown, untracked) and dates, and the support state of every running official database or web image (images), pending update or not. Takes no filter. Use list_risk_scores for risk levels and list_cve for vulnerabilities.",
 		Annotations: &gomcp.ToolAnnotations{ReadOnlyHint: true},
 	}, getUpdatesHandler(svc))
 
@@ -135,7 +139,7 @@ func registerReadTools(server *gomcp.Server, svc *Services) {
 
 	addTool(server, svc, &gomcp.Tool{
 		Name:        "list_agents",
-		Description: "List active remote agents, newest first, each with agent_id, label, hostname, runtime and live connection_state (connected or disconnected); the server itself is not listed. Pass an agent_id to the agent_id filter of the list tools, or 'local' for the server." + requires(extension.CapMultihost),
+		Description: "List active remote agents, newest first, each with agent_id, label, hostname, runtime, live connection_state (connected or disconnected) and rejected_events, the events refused since the server started because they were observed more than 5 minutes ahead of the server clock or more than 24 hours ago; the server itself is not listed. Pass an agent_id to the agent_id filter of the list tools, or 'local' for the server." + requires(extension.CapMultihost),
 		Annotations: &gomcp.ToolAnnotations{ReadOnlyHint: true},
 	}, listAgentsHandler(svc))
 }
@@ -189,15 +193,17 @@ func listContainersHandler(svc *Services) gomcp.ToolHandlerFor[listContainersInp
 		}
 		containers, err := svc.Containers.ListContainers(ctx, opts)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list containers: %w", err)
+			return storeErrResult(err, "list containers")
 		}
 		enriched, err := enrichWithAgentLabel(ctx, svc, containers)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to enrich containers: %w", err)
+			return storeErrResult(err, "enrich containers")
 		}
 		return jsonResult(enriched)
 	}
 }
+
+const getContainerTransitions = 20
 
 func getContainerHandler(svc *Services) gomcp.ToolHandlerFor[getContainerInput, any] {
 	return func(ctx context.Context, _ *gomcp.CallToolRequest, input getContainerInput) (*gomcp.CallToolResult, any, error) {
@@ -206,12 +212,12 @@ func getContainerHandler(svc *Services) gomcp.ToolHandlerFor[getContainerInput, 
 		}
 		c, err := svc.Containers.GetContainer(ctx, input.ContainerID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to get container: %w", err)
+			return storeErrResult(err, "get container")
 		}
 		if c == nil {
 			return errResult("not found: container does not exist")
 		}
-		transitions, _, err := svc.Containers.ListTransitions(ctx, c.ID, container.ListTransitionsOpts{})
+		transitions, _, err := svc.Containers.ListTransitions(ctx, c.ID, container.ListTransitionsOpts{Limit: getContainerTransitions})
 		if err != nil {
 			svc.Logger.Warn("failed to list transitions for MCP", "container_id", c.ID, "error", err)
 			transitions = nil
@@ -231,7 +237,7 @@ func getContainerLogsHandler(svc *Services) gomcp.ToolHandlerFor[getContainerLog
 		}
 		c, err := svc.Containers.GetContainer(ctx, input.ContainerID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to get container: %w", err)
+			return storeErrResult(err, "get container")
 		}
 		if c == nil {
 			return errResult("not found: container does not exist")
@@ -259,7 +265,14 @@ func getContainerLogsHandler(svc *Services) gomcp.ToolHandlerFor[getContainerLog
 			logLines, err = svc.LogFetcher.FetchLogs(ctx, c.ExternalID, lines, input.Timestamps)
 		}
 		if err != nil {
-			return errResult(fmt.Sprintf("logs unavailable: %s", err.Error()))
+			slog.Error("mcp container logs", "container_id", c.ID, "error", err)
+			reason := "the container runtime or its agent did not answer"
+			for _, known := range []error{agentproto.ErrAgentNotConnected, agentproto.ErrAgentCannotServe, agentproto.ErrTooManyRequests} {
+				if errors.Is(err, known) {
+					reason = known.Error()
+				}
+			}
+			return errResult("logs unavailable: " + reason)
 		}
 		return textResult(frameLogs(logLines))
 	}
@@ -271,16 +284,16 @@ func listAlertsHandler(svc *Services) gomcp.ToolHandlerFor[listAlertsInput, any]
 		if input.ActiveOnly == nil || *input.ActiveOnly {
 			alerts, err := svc.Alerts.ListUnacknowledgedActiveAlerts(ctx)
 			if err != nil {
-				return nil, nil, fmt.Errorf("failed to list active alerts: %w", err)
+				return storeErrResult(err, "list active alerts")
 			}
-			return jsonResult(alerts)
+			return jsonResult(alertViews(alerts))
 		}
 		const recent = 100
 		alerts, err := svc.Alerts.ListAlerts(ctx, alert.ListAlertsOpts{Limit: recent})
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list alerts: %w", err)
+			return storeErrResult(err, "list alerts")
 		}
-		return jsonResult(alerts[:min(len(alerts), recent)])
+		return jsonResult(alertViews(alerts[:min(len(alerts), recent)]))
 	}
 }
 
@@ -360,7 +373,7 @@ func getTopConsumersHandler(svc *Services) gomcp.ToolHandlerFor[getTopConsumersI
 
 		rows, err := svc.Resources.GetTopConsumersByPeriod(ctx, input.Metric, window.Name, limit, nil)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to get top consumers: %w", err)
+			return storeErrResult(err, "get top consumers")
 		}
 		return jsonResult(rows)
 	}
@@ -374,11 +387,11 @@ func listEndpointsHandler(svc *Services) gomcp.ToolHandlerFor[listEndpointsInput
 		}
 		endpoints, err := svc.Endpoints.ListEndpoints(ctx, opts)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list endpoints: %w", err)
+			return storeErrResult(err, "list endpoints")
 		}
-		enriched, err := enrichWithAgentLabel(ctx, svc, endpoints)
+		enriched, err := enrichWithAgentLabel(ctx, svc, endpointViews(endpoints))
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to enrich endpoints: %w", err)
+			return storeErrResult(err, "enrich endpoints")
 		}
 		return jsonResult(enriched)
 	}
@@ -392,7 +405,11 @@ func getEndpointHistoryHandler(svc *Services) gomcp.ToolHandlerFor[getEndpointHi
 		}
 		checks, _, err := svc.Endpoints.ListCheckResults(ctx, input.EndpointID, endpoint.ListChecksOpts{Limit: limit})
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list endpoint checks: %w", err)
+			return storeErrResult(err, "list endpoint checks")
+		}
+		for _, c := range checks {
+			c.ErrorMessage = redact.Text(c.ErrorMessage)
+			c.DegradedReason = redact.Text(c.DegradedReason)
 		}
 		return jsonResult(checks)
 	}
@@ -406,11 +423,11 @@ func listHeartbeatsHandler(svc *Services) gomcp.ToolHandlerFor[listHeartbeatsInp
 		}
 		heartbeats, err := svc.Heartbeats.ListHeartbeats(ctx, opts)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list heartbeats: %w", err)
+			return storeErrResult(err, "list heartbeats")
 		}
-		enriched, err := enrichWithAgentLabel(ctx, svc, heartbeats)
+		enriched, err := enrichWithAgentLabel(ctx, svc, heartbeatViews(heartbeats))
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to enrich heartbeats: %w", err)
+			return storeErrResult(err, "enrich heartbeats")
 		}
 		return jsonResult(enriched)
 	}
@@ -424,31 +441,48 @@ func listCertificatesHandler(svc *Services) gomcp.ToolHandlerFor[listCertificate
 		}
 		certs, err := svc.Certificates.ListMonitors(ctx, opts)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list certificates: %w", err)
+			return storeErrResult(err, "list certificates")
 		}
 		enriched, err := enrichWithAgentLabel(ctx, svc, certs)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to enrich certificates: %w", err)
+			return storeErrResult(err, "enrich certificates")
 		}
 		return jsonResult(enriched)
 	}
 }
 
+var changelogFields = []string{"source_url", "previous_digest", "changelog_url", "changelog_summary", "has_breaking_changes"}
+
 func getUpdatesHandler(svc *Services) gomcp.ToolHandlerFor[getUpdatesInput, any] {
 	return func(ctx context.Context, _ *gomcp.CallToolRequest, _ getUpdatesInput) (*gomcp.CallToolResult, any, error) {
 		updates, err := svc.Updates.ListImageUpdates(ctx, update.ListImageUpdatesOpts{})
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list updates: %w", err)
+			return storeErrResult(err, "list updates")
 		}
 		enriched, err := enrichWithAgentLabel(ctx, svc, updates)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to enrich updates: %w", err)
+			return storeErrResult(err, "enrich updates")
 		}
-		out := map[string]any{"updates": enriched, "hosts": []map[string]any{}, "eol_table": eol.TableStatus{}}
+		if !extension.Allows(extension.CapChangelog) {
+			for _, row := range enriched {
+				for _, field := range changelogFields {
+					delete(row, field)
+				}
+			}
+		}
+		images, err := svc.Updates.ListImageSupport(ctx)
+		if err != nil {
+			return storeErrResult(err, "list image support")
+		}
+		renderedImages, err := enrichWithAgentLabel(ctx, svc, images)
+		if err != nil {
+			return storeErrResult(err, "enrich image support")
+		}
+		out := map[string]any{"updates": enriched, "images": renderedImages, "hosts": []map[string]any{}, "eol_table": eol.TableStatus{}}
 		if svc.EOL != nil {
 			hosts, err := svc.EOL.HostSupports(ctx)
 			if err != nil {
-				return nil, nil, fmt.Errorf("failed to list host operating systems: %w", err)
+				return storeErrResult(err, "list host operating systems")
 			}
 			rendered := make([]map[string]any, 0, len(hosts))
 			for _, host := range hosts {
@@ -482,7 +516,7 @@ func listAgentsHandler(svc *Services) gomcp.ToolHandlerFor[listAgentsInput, any]
 		}
 		agents, err := svc.Agents.List(ctx, "active")
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list agents: %w", err)
+			return storeErrResult(err, "list agents")
 		}
 		type agentRow struct {
 			AgentID         string `json:"agent_id"`
@@ -490,7 +524,9 @@ func listAgentsHandler(svc *Services) gomcp.ToolHandlerFor[listAgentsInput, any]
 			Hostname        string `json:"hostname"`
 			Runtime         string `json:"runtime"`
 			ConnectionState string `json:"connection_state"`
+			RejectedEvents  uint64 `json:"rejected_events"`
 		}
+		rejections, _ := svc.Sessions.(interface{ RejectedEvents(agentID string) uint64 })
 		rows := make([]agentRow, len(agents))
 		for i, a := range agents {
 			state := "disconnected"
@@ -504,12 +540,67 @@ func listAgentsHandler(svc *Services) gomcp.ToolHandlerFor[listAgentsInput, any]
 				Runtime:         a.DetectedRuntime,
 				ConnectionState: state,
 			}
+			if rejections != nil {
+				rows[i].RejectedEvents = rejections.RejectedEvents(a.AgentID)
+			}
 		}
 		return jsonResult(rows)
 	}
 }
 
 // --- Helpers ---
+
+// alertViews returns copies of alerts whose message and details quote URLs as scheme, host and port only.
+func alertViews(alerts []*alert.Alert) []*alert.Alert {
+	views := make([]*alert.Alert, len(alerts))
+	for i, a := range alerts {
+		cp := *a
+		cp.Message = redact.Text(cp.Message)
+		cp.Details = redact.Text(cp.Details)
+		views[i] = &cp
+	}
+	return views
+}
+
+type heartbeatView struct {
+	*heartbeat.Heartbeat
+	PingToken *struct{} `json:"ping_token,omitempty"` // shadows the embedded field so the token is never serialized
+}
+
+func heartbeatViews(hbs []*heartbeat.Heartbeat) []heartbeatView {
+	views := make([]heartbeatView, len(hbs))
+	for i, hb := range hbs {
+		views[i] = heartbeatView{Heartbeat: hb}
+	}
+	return views
+}
+
+type endpointConfigView struct {
+	endpoint.EndpointConfig
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+type endpointView struct {
+	*endpoint.Endpoint
+	Target    string             `json:"target"`
+	LastError string             `json:"last_error,omitempty"`
+	Config    endpointConfigView `json:"config"`
+}
+
+func endpointViews(eps []*endpoint.Endpoint) []endpointView {
+	views := make([]endpointView, len(eps))
+	for i, ep := range eps {
+		headers := make(map[string]string, len(ep.Config.Headers))
+		for name := range ep.Config.Headers {
+			headers[name] = "***"
+		}
+		views[i] = endpointView{
+			Endpoint: ep, Target: redact.URL(ep.Target), LastError: redact.Text(ep.LastError),
+			Config: endpointConfigView{EndpointConfig: ep.Config, Headers: headers},
+		}
+	}
+	return views
+}
 
 // enrichWithAgentLabel adds an "agent_label" field to each item in the slice
 // by looking up the agent from the AgentStore. Items without an agent_id are

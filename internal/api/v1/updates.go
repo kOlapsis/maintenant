@@ -6,8 +6,10 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/kolapsis/maintenant/internal/eol"
@@ -17,7 +19,7 @@ import (
 
 // ContainerInfoProvider returns container metadata needed for command generation.
 type ContainerInfoProvider interface {
-	GetContainerInfo(ctx context.Context, externalID string) (update.ContainerInfo, error)
+	GetContainerInfo(ctx context.Context, agentID, externalID string) (update.ContainerInfo, error)
 }
 
 // UpdateHandler handles update intelligence HTTP endpoints.
@@ -30,6 +32,13 @@ type UpdateHandler struct {
 	sessions       AgentSessions
 	staleThreshold time.Duration
 	agentDirectory AgentDirectory
+}
+
+func (h *UpdateHandler) eolTable() eol.Table {
+	if h.eolSvc == nil {
+		return eol.Table{}
+	}
+	return h.eolSvc.Current()
 }
 
 // NewUpdateHandler creates a new update handler.
@@ -84,6 +93,28 @@ func (h *UpdateHandler) HandleListHostOS(w http.ResponseWriter, r *http.Request)
 	WriteJSON(w, http.StatusOK, map[string]any{"hosts": out, "eol_table": table})
 }
 
+// HandleListImageSupport handles GET /api/v1/updates/images.
+func (h *UpdateHandler) HandleListImageSupport(w http.ResponseWriter, r *http.Request) {
+	images, err := h.service.ListImageSupport(r.Context())
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to list image support")
+		return
+	}
+	names := h.agentNames(r.Context())
+	out := make([]map[string]any, 0, len(images))
+	for _, img := range images {
+		m := map[string]any{
+			"container_id":   img.ContainerID,
+			"container_name": img.ContainerName,
+			"image":          img.Image,
+			"support":        img.Support,
+		}
+		enrichAgentFields(m, img.AgentID, names)
+		out = append(out, m)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"images": out})
+}
+
 // HandleListUpdates handles GET /api/v1/updates.
 func (h *UpdateHandler) HandleListUpdates(w http.ResponseWriter, r *http.Request) {
 	opts := update.ListImageUpdatesOpts{
@@ -98,12 +129,13 @@ func (h *UpdateHandler) HandleListUpdates(w http.ResponseWriter, r *http.Request
 	}
 
 	names := h.agentNames(r.Context())
+	table, today := h.eolTable(), time.Now()
 	updateMaps := make([]map[string]interface{}, 0, len(updates))
 	for _, u := range updates {
-		m := imageUpdateToMap(u)
+		m := imageUpdateToMap(u, table, today)
 		enrichAgentFields(m, u.AgentID, names)
 		if u.Status == update.StatusPinned {
-			if pin, _ := h.store.GetVersionPin(r.Context(), u.ContainerID); pin != nil {
+			if pin, _ := h.store.GetVersionPin(r.Context(), u.AgentID, u.ContainerID); pin != nil {
 				m["pin_reason"] = pin.Reason
 			}
 		}
@@ -170,7 +202,12 @@ func (h *UpdateHandler) HandleGetContainerUpdate(w http.ResponseWriter, r *http.
 		return
 	}
 
-	u, err := h.service.GetImageUpdateByContainer(r.Context(), containerID)
+	agentID, err := requestAgent(r, h.store, containerID)
+	if err != nil {
+		writeAgentError(w, err, "INTERNAL_ERROR", "Failed to get update")
+		return
+	}
+	u, err := h.service.GetAgentImageUpdate(r.Context(), agentID, containerID)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to get update")
 		return
@@ -181,9 +218,9 @@ func (h *UpdateHandler) HandleGetContainerUpdate(w http.ResponseWriter, r *http.
 	}
 
 	// Check if pinned
-	pin, _ := h.store.GetVersionPin(r.Context(), containerID)
+	pin, _ := h.store.GetVersionPin(r.Context(), agentID, containerID)
 
-	resp := imageUpdateToMap(u)
+	resp := imageUpdateToMap(u, h.eolTable(), time.Now())
 	enrichAgentFields(resp, u.AgentID, h.agentNames(r.Context()))
 	resp["pinned"] = pin != nil
 	if pin != nil {
@@ -191,7 +228,7 @@ func (h *UpdateHandler) HandleGetContainerUpdate(w http.ResponseWriter, r *http.
 	}
 
 	// Generate commands on-the-fly from container metadata
-	ci, ciErr := h.containers.GetContainerInfo(r.Context(), containerID)
+	ci, ciErr := h.containers.GetContainerInfo(r.Context(), agentID, containerID)
 	if ciErr == nil {
 		resp["update_command"] = h.service.GenerateUpdateCommand(ci, u.LatestTag, u.LatestDigest)
 		if cmd := h.service.GenerateRollbackCommand(ci, u); cmd != "" {
@@ -213,7 +250,7 @@ func (h *UpdateHandler) HandleGetContainerUpdate(w http.ResponseWriter, r *http.
 		resp["changelog_summary"] = u.ChangelogSummary
 		resp["has_breaking_changes"] = u.HasBreakingChanges
 
-		if cves, err := h.store.ListContainerCVEs(r.Context(), containerID); err == nil {
+		if cves, err := h.store.ListContainerCVEs(r.Context(), agentID, containerID); err == nil {
 			cveMaps := make([]map[string]interface{}, 0, len(cves))
 			for _, c := range cves {
 				cveMap := map[string]interface{}{
@@ -225,7 +262,7 @@ func (h *UpdateHandler) HandleGetContainerUpdate(w http.ResponseWriter, r *http.
 					"first_detected_at": c.FirstDetectedAt,
 				}
 				if c.FixedIn != "" {
-					cveMap["is_fixed_by_update"] = h.service.IsFixedByUpdate(u.LatestTag, c.FixedIn)
+					cveMap["is_fixed_by_update"] = update.IsFixedByUpdate(u.LatestTag, c.FixedIn)
 					if ciErr == nil {
 						cveMap["fix_command"] = h.service.GenerateFixCommand(ci, u.CurrentTag, c.FixedIn)
 					}
@@ -241,12 +278,11 @@ func (h *UpdateHandler) HandleGetContainerUpdate(w http.ResponseWriter, r *http.
 
 // HandleTriggerScan handles POST /api/v1/updates/scan.
 func (h *UpdateHandler) HandleTriggerScan(w http.ResponseWriter, r *http.Request) {
-	if h.service.IsScanning() {
+	_, err := h.service.TriggerScan(r.Context())
+	if errors.Is(err, update.ErrScanInProgress) {
 		WriteError(w, http.StatusConflict, "SCAN_IN_PROGRESS", "A scan is already running")
 		return
 	}
-
-	_, err := h.service.TriggerScan(r.Context())
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to trigger scan")
 		return
@@ -334,30 +370,49 @@ func (h *UpdateHandler) HandlePinVersion(w http.ResponseWriter, r *http.Request)
 		_ = json.NewDecoder(r.Body).Decode(&input)
 	}
 
+	agentID, err := requestAgent(r, h.store, containerID)
+	if err != nil {
+		writeAgentError(w, err, "INTERNAL_ERROR", "Failed to read update data")
+		return
+	}
 	// Get current update info
-	u, err := h.store.GetImageUpdateByContainer(r.Context(), containerID)
-	if err != nil || u == nil {
+	u, err := h.store.GetAgentImageUpdate(r.Context(), agentID, containerID)
+	if err != nil {
+		WriteStoreError(w, err, "Failed to read update data")
+		return
+	}
+	if u == nil {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "No update data for container")
 		return
 	}
 
+	name := u.ContainerName
+	if h.containers != nil {
+		if ci, err := h.containers.GetContainerInfo(r.Context(), agentID, containerID); err == nil {
+			name = ci.PinName()
+		}
+	}
 	pin := &update.VersionPin{
-		ContainerID:  containerID,
-		Image:        u.Image,
-		PinnedTag:    u.CurrentTag,
-		PinnedDigest: u.CurrentDigest,
-		Reason:       input.Reason,
-		PinnedAt:     time.Now(),
+		ContainerID:   containerID,
+		ContainerName: name,
+		AgentID:       agentID,
+		Image:         u.Image,
+		PinnedTag:     u.CurrentTag,
+		PinnedDigest:  u.CurrentDigest,
+		Reason:        input.Reason,
+		PinnedAt:      time.Now(),
 	}
 
 	if _, err := h.store.InsertVersionPin(r.Context(), pin); err != nil {
-		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to pin version")
+		WriteStoreError(w, err, "Failed to pin version")
 		return
 	}
 
-	// Update the image_updates status to pinned
 	u.Status = update.StatusPinned
-	_ = h.store.UpdateImageUpdate(r.Context(), u)
+	if err := h.store.UpdateImageUpdate(r.Context(), u); err != nil {
+		WriteStoreError(w, err, "Failed to pin version")
+		return
+	}
 
 	WriteJSON(w, http.StatusOK, map[string]interface{}{
 		"container_id":  containerID,
@@ -376,16 +431,27 @@ func (h *UpdateHandler) HandleUnpinVersion(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err := h.store.DeleteVersionPin(r.Context(), containerID); err != nil {
-		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to unpin version")
+	agentID, err := requestAgent(r, h.store, containerID)
+	if err != nil {
+		writeAgentError(w, err, "INTERNAL_ERROR", "Failed to unpin version")
+		return
+	}
+	if err := h.store.DeleteVersionPin(r.Context(), agentID, containerID); err != nil {
+		WriteStoreError(w, err, "Failed to unpin version")
 		return
 	}
 
-	// Restore update status to available
-	u, _ := h.store.GetImageUpdateByContainer(r.Context(), containerID)
+	u, err := h.store.GetAgentImageUpdate(r.Context(), agentID, containerID)
+	if err != nil {
+		WriteStoreError(w, err, "Failed to unpin version")
+		return
+	}
 	if u != nil {
 		u.Status = update.StatusAvailable
-		_ = h.store.UpdateImageUpdate(r.Context(), u)
+		if err := h.store.UpdateImageUpdate(r.Context(), u); err != nil {
+			WriteStoreError(w, err, "Failed to unpin version")
+			return
+		}
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -433,6 +499,10 @@ func (h *UpdateHandler) HandleCreateExclusion(w http.ResponseWriter, r *http.Req
 		WriteError(w, http.StatusBadRequest, "INVALID_TYPE", "Pattern type must be 'image' or 'tag'")
 		return
 	}
+	if _, err := filepath.Match(input.Pattern, ""); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_PATTERN", "Pattern is not a valid glob")
+		return
+	}
 
 	exc := &update.UpdateExclusion{
 		Pattern:     input.Pattern,
@@ -475,7 +545,24 @@ func (h *UpdateHandler) HandleDeleteExclusion(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func imageUpdateToMap(u *update.ImageUpdate) map[string]interface{} {
+// requestAgent names the agent a container route acts on: ?agent_id=, else the one ContainerAgent picks for externalID.
+func requestAgent(r *http.Request, s update.UpdateStore, externalID string) (string, error) {
+	if agentID := agentScopeParam(r); agentID != "" {
+		return agentID, nil
+	}
+	return s.ContainerAgent(r.Context(), externalID)
+}
+
+// writeAgentError answers a failed requestAgent, 400 when the container runs on several agents and none was named.
+func writeAgentError(w http.ResponseWriter, err error, internalCode, message string) {
+	if errors.Is(err, update.ErrAmbiguousAgent) {
+		WriteError(w, http.StatusBadRequest, "AGENT_REQUIRED", "Several agents run this container: pass agent_id")
+		return
+	}
+	writeStoreError(w, err, internalCode, message)
+}
+
+func imageUpdateToMap(u *update.ImageUpdate, table eol.Table, today time.Time) map[string]interface{} {
 	m := map[string]interface{}{
 		"id":             u.ID,
 		"container_id":   u.ContainerID,
@@ -492,6 +579,13 @@ func imageUpdateToMap(u *update.ImageUpdate) map[string]interface{} {
 	}
 	if u.PublishedAt != nil {
 		m["published_at"] = u.PublishedAt
+	}
+	if u.MajorTag != "" {
+		m["major_tag"] = u.MajorTag
+	}
+	repo, _, _ := update.ParseImageRef(u.Image)
+	if support := eol.EvaluateImage(repo, u.CurrentTag, table, today); support.State != eol.StateUntracked {
+		m["support"] = support
 	}
 	return m
 }

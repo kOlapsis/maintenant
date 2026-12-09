@@ -76,7 +76,7 @@ Two more entry points share the binary: `maintenant --mcp-stdio` relays stdin an
 
 | Technology | Purpose |
 |-----------|---------|
-| **Go** 1.26.10 | Application runtime (`go` directive of `go.mod`) |
+| **Go** 1.26.11 | Application runtime (`go` directive of `go.mod`) |
 | **`net/http`** (stdlib) | HTTP server, REST API, SSE, cross-origin protection |
 | **SQLite** (WAL mode) | Persistence by default, single-writer pattern |
 | **`github.com/mattn/go-sqlite3`** | SQLite driver (CGO, the only CGO dependency) |
@@ -251,7 +251,7 @@ alert.Event → alert engine
   → alert triggers → channels → notifier queue (workers, retries)
 ```
 
-Channels are silent by default: an alert reaches a channel only through an alert trigger or an escalation policy. The notifier tries a delivery up to three times, waiting 1 second and then 5 seconds. The notifications of one alert to one channel go through the same worker one after the other, so a recovery never overtakes the alert it resolves.
+Channels are silent by default: an alert reaches a channel only through an alert trigger or an escalation policy. Each channel has its own queue and its own worker. The notifier retries a failed delivery 5 seconds later, then with a wait that doubles up to one hour, for 24 hours at most. The notifications of one alert to one channel go through that worker one after the other, so a recovery never overtakes the alert it resolves.
 
 Webhook subscriptions are a separate path. The webhook dispatcher is an observer of the SSE broker: it reacts to six event types (`container.state_changed`, `endpoint.status_changed`, `heartbeat.status_changed`, `certificate.status_changed`, `alert.fired`, `alert.resolved`) and sends them through the notifier's worker pool. The events sent to one URL are delivered in order. The dispatcher records each delivery on the subscription (last status, consecutive failures) and deactivates it after 10 failures in a row; a success reactivates it.
 
@@ -306,6 +306,11 @@ database is unreachable `/api/v1/health` still answers 200 and reports it in
 `503 STORAGE_UNAVAILABLE`, and a `storage.availability_changed` event tells the
 interface.
 
+**Stopping:** on `SIGTERM` the server closes its streams, lets the HTTP requests
+in flight finish for up to 10 seconds, then waits up to 10 seconds for its
+services (agent streams, retention pass, checks, notifications being sent) before
+it closes the database. Work still running after that is left unfinished.
+
 ---
 
 ## SQLite Architecture
@@ -339,7 +344,7 @@ A background goroutine prunes old data. A pass runs at startup and then hourly (
 | Data | Kept |
 |------|------|
 | Container state transitions | 90 days, except the latest transition of each container, which is kept |
-| Archived containers | 30 days after archival, with their update, CVE, pin and risk history |
+| Archived containers | 30 days after archival, with their updates, CVEs, version pin, risk history and risk acknowledgments |
 | Endpoint check results | 30 days |
 | Inactive endpoints | 30 days |
 | Heartbeat pings and executions | 30 days |
@@ -350,8 +355,11 @@ A background goroutine prunes old data. A pass runs at startup and then hourly (
 | Daily resource rollups | 1 year |
 | Alerts | 90 days (daily pass) |
 | Update scan records and image updates | 30 days (daily pass) |
+| Risk score history | 90 days (daily pass) |
+| Silence rules | 90 days after they expired or were cancelled |
 | Escalation runs and deliveries | 90 days (nightly at 03:00 local time) |
 | Unconsumed enrollment tokens | 7 days after expiry (hourly pass) |
+| Consumed enrollment tokens | 90 days after their consumption (hourly pass) |
 
 Before the raw transitions, check results and heartbeat pings are deleted, the same pass writes their daily uptime aggregates (`endpoint_uptime_daily`, `heartbeat_uptime_daily`, `container_uptime_daily`). A day whose aggregate could not be written keeps its raw rows until a later pass succeeds. The uptime API serves up to 365 days from the aggregates and computes the days not aggregated yet from the raw rows.
 

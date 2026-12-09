@@ -18,6 +18,11 @@ const (
 	StateDead       ContainerState = "dead"
 )
 
+// stopped reports whether a container in this state no longer runs its health check.
+func (s ContainerState) stopped() bool {
+	return s == StateExited || s == StateCompleted || s == StateDead
+}
+
 // HealthStatus represents the health check status of a container.
 type HealthStatus string
 
@@ -71,6 +76,8 @@ type Container struct {
 	SwarmServiceName   string         `json:"swarm_service_name,omitempty"`
 	SwarmNodeID        string         `json:"swarm_node_id,omitempty"`
 	SwarmTaskSlot      int            `json:"swarm_task_slot,omitempty"`
+
+	RestartsOnCleanExit bool `json:"-"` // read by discovery, never stored
 }
 
 // StateTransition records a container state change event.

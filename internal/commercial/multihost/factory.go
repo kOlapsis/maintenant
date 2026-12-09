@@ -40,14 +40,16 @@ func NewMultiHost(d extpoint.MultiHostDeps) extpoint.MultiHost {
 				Swarm:       d.Swarm,
 				Kubernetes:  d.Kubernetes,
 				HostOS:      d.HostOS,
-				Runtime:     runtimeRecorder{store: d.AgentStore, broadcaster: d.Broadcaster},
+				Runtime:     runtimeRecorder{store: d.AgentStore, broadcaster: d.Broadcaster, sessions: sessions},
 				LabelSync:   d.LabelSync,
+
+				ContainerFollower: d.Endpoint,
 			}),
 			Logger: d.Logger.With("component", "agentserver"),
 		}),
 		logger: d.Logger,
 	}
-	return extpoint.MultiHost{Sessions: sessions, Serve: m.serve}
+	return extpoint.MultiHost{Sessions: sessions, Serve: m.serve, Stop: m.server.Stop}
 }
 
 // StartWatchers starts the ring-buffer tick and the stale-agent watcher.

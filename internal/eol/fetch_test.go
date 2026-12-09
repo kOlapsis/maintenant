@@ -111,6 +111,11 @@ func TestFetchRejectsPartialTable(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"result":{"releases":[]}}`))
 		},
+		"oversized body": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"result":{"releases":[{"name":"16.0","eolFrom":"2026-08-31"}]` +
+				strings.Repeat(" ", maxProductBody) + `}}`))
+		},
 	}
 
 	for name, handler := range cases {
@@ -129,6 +134,22 @@ func TestFetchRejectsPartialTable(t *testing.T) {
 				t.Errorf("table = %+v, want none", table)
 			}
 		})
+	}
+}
+
+func TestFetchSkipsImageReleaseWithoutEolFrom(t *testing.T) {
+	server := fixtureServer(t, map[string]http.HandlerFunc{"redis": func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":{"releases":[{"name":"8.10","eolFrom":null},{"name":"8.2","eolFrom":"2030-09-01"}]}}`))
+	}})
+	fetcher := &Fetcher{BaseURL: server.URL, Client: server.Client()}
+
+	table, err := fetcher.Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if cycles := table.Products["redis"]; len(cycles) != 1 || cycles[0].Name != "8.2" {
+		t.Errorf("redis cycles = %+v, want 8.2 only", cycles)
 	}
 }
 

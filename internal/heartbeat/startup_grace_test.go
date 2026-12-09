@@ -96,8 +96,8 @@ func TestService_withinStartupGrace_NilDeadline(t *testing.T) {
 	assert.False(t, svc.withinStartupGrace(time.Now(), nil))
 }
 
-func TestService_startupMarkDefaultsToNow(t *testing.T) {
+func TestService_noStartupMarkNoGrace(t *testing.T) {
 	svc := newService(newMockStore(), &mockLicense{canCreate: true})
 	deadline := time.Now().Add(-time.Second)
-	assert.True(t, svc.withinStartupGrace(time.Now(), &deadline))
+	assert.False(t, svc.withinStartupGrace(time.Now(), &deadline))
 }

@@ -19,6 +19,7 @@ import (
 	"fmt"
 
 	"github.com/kolapsis/maintenant/internal/alert"
+	"github.com/kolapsis/maintenant/internal/event"
 	"github.com/kolapsis/maintenant/internal/extension"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -66,8 +67,8 @@ type getTriggerInput struct {
 type triggerInput struct {
 	Name             string   `json:"name" jsonschema:"Trigger name (1-120 chars)"`
 	FilterSeverities string   `json:"filter_severities" jsonschema:"CSV severity filter: info, warning, critical (e.g. 'critical,warning'). Empty matches everything."`
-	FilterSources    string   `json:"filter_sources" jsonschema:"CSV source filter (e.g. 'container,endpoint'). Empty matches everything."`
-	FilterScopes     string   `json:"filter_scopes" jsonschema:"CSV scope filter of entity_type:entity_id pairs, as found on alerts from list_alerts (e.g. 'container:<entity_id>'). Needs the advanced filters capability. Empty matches everything."`
+	FilterSources    string   `json:"filter_sources" jsonschema:"CSV source filter: container, endpoint, heartbeat, certificate, resource, update, security, agent, host, swarm, kubernetes (e.g. 'container,endpoint'). Empty matches everything."`
+	FilterScopes     string   `json:"filter_scopes" jsonschema:"CSV scope filter of entity_type:entity_id pairs, as found on alerts from list_alerts (e.g. 'container:<entity_id>'; 'infrastructure:' and 'swarm_cluster:' take no id). Needs the advanced filters capability. Empty matches everything."`
 	Enabled          *bool    `json:"enabled,omitempty" jsonschema:"Whether the trigger is active. Defaults to true on creation; omitted on update, the current value is kept."`
 	NotifyOnResolve  *bool    `json:"notify_on_resolve,omitempty" jsonschema:"Relay recovery (resolved) notifications, default true"`
 	ChannelIDs       []string `json:"channel_ids" jsonschema:"Notification channel IDs from list_channels (at least one required)"`
@@ -99,7 +100,7 @@ func checkAdvancedFilters(scopes, stored string) (*gomcp.CallToolResult, any, er
 	return checkCapability(extension.CapAlertAdvancedFilters)
 }
 
-func validateTriggerCommon(t *triggerInput) error {
+func validateTriggerCommon(t *triggerInput, stored *alert.AlertTrigger) error {
 	if t.Name == "" {
 		return errors.New("field=name: required")
 	}
@@ -109,7 +110,14 @@ func validateTriggerCommon(t *triggerInput) error {
 	if len(t.ChannelIDs) == 0 {
 		return errors.New("field=channel_ids: at least one channel is required")
 	}
-	return nil
+	seen := make(map[string]bool, len(t.ChannelIDs))
+	for _, id := range t.ChannelIDs {
+		if seen[id] {
+			return errors.New("field=channel_ids: channel " + id + " is repeated")
+		}
+		seen[id] = true
+	}
+	return alert.ValidateTriggerFilters(t.FilterSeverities, t.FilterSources, t.FilterScopes, stored)
 }
 
 // --- handlers ---
@@ -121,7 +129,7 @@ func listTriggersHandler(svc *Services) gomcp.ToolHandlerFor[listTriggersInput, 
 		}
 		triggers, err := svc.Triggers.ListTriggers(ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("list triggers: %w", err)
+			return storeErrResult(err, "list triggers")
 		}
 		if triggers == nil {
 			triggers = []*alert.AlertTrigger{}
@@ -137,7 +145,7 @@ func getTriggerHandler(svc *Services) gomcp.ToolHandlerFor[getTriggerInput, any]
 		}
 		t, err := svc.Triggers.GetTrigger(ctx, input.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("get trigger: %w", err)
+			return storeErrResult(err, "get trigger")
 		}
 		if t == nil {
 			return errResult("trigger not found")
@@ -154,13 +162,13 @@ func createTriggerHandler(svc *Services) gomcp.ToolHandlerFor[triggerInput, any]
 		if r, v, err := checkAdvancedFilters(input.FilterScopes, ""); r != nil {
 			return r, v, err
 		}
-		if err := validateTriggerCommon(&input); err != nil {
+		if err := validateTriggerCommon(&input, nil); err != nil {
 			return errResult(err.Error())
 		}
 		for _, id := range input.ChannelIDs {
 			ch, err := svc.Channels.GetChannel(ctx, id)
 			if err != nil {
-				return nil, nil, fmt.Errorf("validate channel: %w", err)
+				return storeErrResult(err, "validate channel")
 			}
 			if ch == nil {
 				return errResult(fmt.Sprintf("channel %s does not exist", id))
@@ -186,12 +194,13 @@ func createTriggerHandler(svc *Services) gomcp.ToolHandlerFor[triggerInput, any]
 			ChannelIDs:       input.ChannelIDs,
 		}
 		if _, err := svc.Triggers.InsertTrigger(ctx, t); err != nil {
-			return nil, nil, fmt.Errorf("create trigger: %w", err)
+			return storeErrResult(err, "create trigger")
 		}
 		stored, _ := svc.Triggers.GetTrigger(ctx, t.ID)
 		if stored != nil {
 			t = stored
 		}
+		svc.broadcast(event.TriggerCreated, t)
 		return jsonResult(t)
 	}
 }
@@ -203,7 +212,7 @@ func updateTriggerHandler(svc *Services) gomcp.ToolHandlerFor[updateTriggerInput
 		}
 		existing, err := svc.Triggers.GetTrigger(ctx, input.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("update trigger: lookup: %w", err)
+			return storeErrResult(err, "update trigger: lookup")
 		}
 		if existing == nil {
 			return errResult("trigger not found")
@@ -211,13 +220,13 @@ func updateTriggerHandler(svc *Services) gomcp.ToolHandlerFor[updateTriggerInput
 		if r, v, err := checkAdvancedFilters(input.FilterScopes, existing.FilterScopes); r != nil {
 			return r, v, err
 		}
-		if err := validateTriggerCommon(&input.triggerInput); err != nil {
+		if err := validateTriggerCommon(&input.triggerInput, existing); err != nil {
 			return errResult(err.Error())
 		}
 		for _, id := range input.ChannelIDs {
 			ch, err := svc.Channels.GetChannel(ctx, id)
 			if err != nil {
-				return nil, nil, fmt.Errorf("validate channel: %w", err)
+				return storeErrResult(err, "validate channel")
 			}
 			if ch == nil {
 				return errResult(fmt.Sprintf("channel %s does not exist", id))
@@ -237,12 +246,13 @@ func updateTriggerHandler(svc *Services) gomcp.ToolHandlerFor[updateTriggerInput
 		existing.ChannelIDs = input.ChannelIDs
 
 		if err := svc.Triggers.UpdateTrigger(ctx, existing); err != nil {
-			return nil, nil, fmt.Errorf("update trigger: %w", err)
+			return storeErrResult(err, "update trigger")
 		}
 		stored, _ := svc.Triggers.GetTrigger(ctx, existing.ID)
 		if stored != nil {
 			existing = stored
 		}
+		svc.broadcast(event.TriggerUpdated, existing)
 		return jsonResult(existing)
 	}
 }
@@ -254,14 +264,15 @@ func deleteTriggerHandler(svc *Services) gomcp.ToolHandlerFor[deleteTriggerInput
 		}
 		existing, err := svc.Triggers.GetTrigger(ctx, input.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("delete trigger: lookup: %w", err)
+			return storeErrResult(err, "delete trigger: lookup")
 		}
 		if existing == nil {
 			return errResult("trigger not found")
 		}
 		if err := svc.Triggers.DeleteTrigger(ctx, input.ID); err != nil {
-			return nil, nil, fmt.Errorf("delete trigger: %w", err)
+			return storeErrResult(err, "delete trigger")
 		}
+		svc.broadcast(event.TriggerDeleted, map[string]string{"id": input.ID})
 		return jsonResult(map[string]any{"deleted": true, "id": input.ID})
 	}
 }

@@ -24,6 +24,7 @@ type DownDetector struct {
 	after      time.Duration
 	logger     *slog.Logger
 	emit       func(Event)
+	silenced   func() []*Alert
 }
 
 // NewDownDetector returns a detector for containers stopped longer than after.
@@ -39,6 +40,11 @@ func NewDownDetector(containers container.ContainerStore, alerts AlertStore, aft
 // SetEmitter sets the sink receiving the fire and recovery events.
 func (d *DownDetector) SetEmitter(emit func(Event)) {
 	d.emit = emit
+}
+
+// SetSilenced sets the source of the alerts a silence holds back, so a container back during the window is still resolved.
+func (d *DownDetector) SetSilenced(silenced func() []*Alert) {
+	d.silenced = silenced
 }
 
 // isDown reports whether a state means the container stopped running on its
@@ -59,13 +65,17 @@ func (d *DownDetector) Check(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("container down check: list active alerts: %w", err)
 	}
+	if d.silenced != nil {
+		active = append(active, d.silenced()...)
+	}
 
 	now := time.Now()
+	replaced := container.ReplacedSwarmTasks(containers)
 	down := make(map[string]*container.Container, len(containers))
 	known := make(map[string]*container.Container, len(containers))
 	for _, c := range containers {
 		known[c.ID] = c
-		if isDown(c.State) && now.Sub(c.LastStateChangeAt) >= d.after {
+		if isDown(c.State) && !replaced[c.ID] && now.Sub(c.LastStateChangeAt) >= d.after {
 			down[c.ID] = c
 		}
 	}
@@ -113,13 +123,17 @@ func (d *DownDetector) Check(ctx context.Context) error {
 		if c, ok := known[id]; ok {
 			name = c.Name
 		}
+		msg := fmt.Sprintf("Container %s is running again", name)
+		if replaced[id] {
+			msg = fmt.Sprintf("Container %s was replaced by a running task of its Swarm service", name)
+		}
 		d.logger.Info("container back up", "container_id", id, "name", name)
 		d.send(Event{
 			Source:     SourceContainer,
 			AlertType:  AlertTypeContainerDown,
 			Severity:   SeverityInfo,
 			IsRecover:  true,
-			Message:    fmt.Sprintf("Container %s is running again", name),
+			Message:    msg,
 			EntityType: "container",
 			EntityID:   id,
 			EntityName: name,

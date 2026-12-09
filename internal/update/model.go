@@ -78,6 +78,7 @@ type ImageUpdate struct {
 	Registry           string     `json:"registry"`
 	LatestTag          string     `json:"latest_tag,omitempty"`
 	LatestDigest       string     `json:"latest_digest,omitempty"`
+	MajorTag           string     `json:"major_tag,omitempty"`
 	UpdateType         UpdateType `json:"update_type,omitempty"`
 	PublishedAt        *time.Time `json:"published_at,omitempty"`
 	ChangelogURL       string     `json:"changelog_url,omitempty"`
@@ -90,16 +91,15 @@ type ImageUpdate struct {
 	DetectedAt         time.Time  `json:"detected_at"`
 }
 
-// BaseRiskScore returns a risk score based on semver update type.
-// CE uses this as the final score. Pro can enrich further with CVE data.
+// BaseRiskScore returns the urgency of an update from its type alone.
 func BaseRiskScore(ut UpdateType) int {
 	switch ut {
-	case UpdateTypeMajor:
-		return 85
-	case UpdateTypeMinor:
-		return 50
 	case UpdateTypePatch:
-		return 15
+		return 45
+	case UpdateTypeMinor:
+		return 40
+	case UpdateTypeMajor:
+		return 20
 	case UpdateTypeDigestOnly:
 		return 5
 	default:
@@ -109,13 +109,15 @@ func BaseRiskScore(ut UpdateType) int {
 
 // VersionPin tracks a pinned (intentionally frozen) image.
 type VersionPin struct {
-	ID           string    `json:"id"`
-	ContainerID  string    `json:"container_id"`
-	Image        string    `json:"image"`
-	PinnedTag    string    `json:"pinned_tag"`
-	PinnedDigest string    `json:"pinned_digest"`
-	Reason       string    `json:"reason,omitempty"`
-	PinnedAt     time.Time `json:"pinned_at"`
+	ID            string    `json:"id"`
+	ContainerID   string    `json:"container_id"`
+	ContainerName string    `json:"container_name"` // what a recreated container is recognised by
+	AgentID       string    `json:"agent_id"`
+	Image         string    `json:"image"`
+	PinnedTag     string    `json:"pinned_tag"`
+	PinnedDigest  string    `json:"pinned_digest"`
+	Reason        string    `json:"reason,omitempty"`
+	PinnedAt      time.Time `json:"pinned_at"`
 }
 
 // UpdateExclusion is a global exclusion rule for images or tags.
@@ -130,6 +132,7 @@ type UpdateExclusion struct {
 type UpdateResult struct {
 	ContainerID        string
 	ContainerUID       string
+	AgentID            string
 	ContainerName      string
 	Image              string
 	CurrentTag         string
@@ -137,7 +140,9 @@ type UpdateResult struct {
 	Registry           string
 	LatestTag          string
 	LatestDigest       string
+	MajorTag           string
 	UpdateType         UpdateType
+	RiskScore          int
 	HasUpdate          bool
 	ChangelogURL       string
 	ChangelogSummary   string
@@ -200,6 +205,7 @@ type CVECacheEntry struct {
 type ContainerCVE struct {
 	ID              string      `json:"id"`
 	ContainerID     string      `json:"container_id"`
+	AgentID         string      `json:"agent_id"`
 	CVEID           string      `json:"cve_id"`
 	Severity        CVESeverity `json:"severity"`
 	CVSSScore       float64     `json:"cvss_score"`
@@ -213,6 +219,7 @@ type ContainerCVE struct {
 type ListCVEsOpts struct {
 	Severity    string
 	ContainerID string
+	AgentID     string
 }
 
 // CVEEvaluationStatus records the outcome of a container's CVE analysis.
@@ -228,6 +235,7 @@ const (
 // it went, so an unevaluated container is never mistaken for a clean one.
 type CVEEvaluation struct {
 	ContainerID    string              `json:"container_id"`
+	AgentID        string              `json:"agent_id"`
 	Status         CVEEvaluationStatus `json:"status"`
 	EvaluatedAt    time.Time           `json:"evaluated_at"`
 	Ecosystem      string              `json:"ecosystem,omitempty"`
@@ -240,6 +248,7 @@ type CVEEvaluation struct {
 type RiskScoreRecord struct {
 	ID          string    `json:"id"`
 	ContainerID string    `json:"container_id"`
+	AgentID     string    `json:"agent_id"`
 	Score       int       `json:"score"`
 	FactorsJSON string    `json:"factors_json"`
 	RecordedAt  time.Time `json:"recorded_at"`
@@ -262,6 +271,7 @@ type RiskScore struct {
 // DigestBaseline records the registry digest a container runs, the reference for a floating tag when its runtime does not report it.
 type DigestBaseline struct {
 	ContainerID  string    `json:"container_id"`
+	AgentID      string    `json:"agent_id"`
 	Image        string    `json:"image"`
 	Tag          string    `json:"tag"`
 	RemoteDigest string    `json:"remote_digest"`

@@ -50,7 +50,7 @@ type noAcknowledgments struct{ security.AcknowledgmentStore }
 func TestPostureAdapters_ReadOncePerPass(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	updates := &countingUpdateStore{updates: []*update.ImageUpdate{
-		{ContainerID: "ext-1", UpdateType: update.UpdateTypeMajor},
+		{ContainerID: "ext-1", UpdateType: update.UpdateTypeMajor, RiskScore: 40},
 	}}
 	certs := &countingCertStore{monitors: []*certificate.CertMonitor{
 		{ID: "m1", ExternalID: "ext-2", Status: certificate.StatusExpired},
@@ -75,7 +75,7 @@ func TestPostureAdapters_ReadOncePerPass(t *testing.T) {
 
 	byName := map[string]*security.SecurityScore{}
 	for _, c := range containers {
-		s, err := scorer.ScoreContainer(context.Background(), c.ID, c.ExternalID, c.Name)
+		s, err := scorer.ScoreContainer(context.Background(), c)
 		require.NoError(t, err)
 		byName[c.Name] = s
 	}

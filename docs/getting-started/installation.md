@@ -133,7 +133,7 @@ helm install maintenant ./deploy/helm/maintenant \
   -n maintenant --create-namespace
 ```
 
-The chart installs into the release namespace. Its `image.tag` is empty by default, which deploys the chart's application version; override it with `--set image.tag=1.11.0`.
+The chart installs into the release namespace. Its `image.tag` is empty by default, which deploys the chart's application version; override it with `--set image.tag=1.13.1`.
 
 ### Raw manifests
 
@@ -167,7 +167,7 @@ For detailed Kubernetes configuration and all Helm values, see the [Kubernetes G
 
 | Tool | Minimum Version |
 |------|----------------|
-| Go | >= 1.26.10 |
+| Go | >= 1.26.11 |
 | Node.js | `^20.19.0` or `>= 22.12.0` |
 | CGO | Enabled, with a C compiler (SQLite) |
 | Docker | For testing |
@@ -222,7 +222,7 @@ The official Docker image uses a multi-stage build:
 
 1. **Stage 1**: Node.js 22 builds the Vue 3 SPA
 2. **Stage 2**: Go 1.26 compiles the binary with the frontend embedded
-3. **Stage 3**: Alpine 3.21 minimal runtime (read-only binary, health check included)
+3. **Stage 3**: Alpine 3.24 minimal runtime (read-only binary, health check included)
 
 The image is available at `ghcr.io/kolapsis/maintenant`, for `linux/amd64` and `linux/arm64`.
 
@@ -231,7 +231,7 @@ The image is available at `ghcr.io/kolapsis/maintenant`, for `linux/amd64` and `
 | Tag | Published | Use |
 |-----|-----------|-----|
 | `latest` | Every release | The newest release. |
-| `1.11.0` | Every release | One exact version, written without the `v` of the Git tag. |
+| `1.13.1` | Every release | One exact version, written without the `v` of the Git tag. |
 | `1.8` | Every release | The newest patch of a minor version. |
 | `1` | Every release | The newest minor and patch of a major version. |
 | `main` | Every push to `main` | A development build. |
@@ -247,7 +247,7 @@ The image runs `docker-entrypoint.sh`, then `/app/maintenant`. A first argument 
 - **Started as root (the default)**: the entrypoint creates the data directory if needed and hands it, without recursing and never `/`, to uid 65534. That is the directory of `MAINTENANT_DB` and `/data/shm` for a server, and `MAINTENANT_DATA_DIR` for an agent. The mode, the database path and the data directory are read from `MAINTENANT_MODE`, `MAINTENANT_DB`, `MAINTENANT_DATA_DIR` or the matching `--mode`, `--db` and `--data-dir` flags. It also adds the Docker socket's group, then drops to uid and gid 65534 (`nobody`) with `setpriv`. This is why named volumes and fresh bind mounts, which arrive owned by root, work with no manual `chown`.
 - **Started as a non-root user** (`runAsUser` in Kubernetes, `user:` in Compose): the entrypoint runs the binary directly. It changes no ownership and detects no group, so the data volume must already be writable by that user (`fsGroup` in Kubernetes) and the Docker socket's group must be added by the orchestrator (`group_add`).
 
-The image health check runs `/app/maintenant healthcheck` every 30 seconds (5 seconds timeout, 30 seconds start period, 3 retries). For a server it calls `/api/v1/health` on `MAINTENANT_ADDR` (a wildcard address is probed through `127.0.0.1`) and expects a 200. For an agent, which has no port, it checks that the liveness file in `MAINTENANT_DATA_DIR` was refreshed in the last 60 seconds. Schema migrations run before the listener opens, so a very large database can report `unhealthy` until they finish.
+The image health check runs `/app/maintenant healthcheck` every 30 seconds (5 seconds timeout, 10 minutes start period, 3 retries). For a server it calls `/api/v1/health` on `MAINTENANT_ADDR` (a wildcard address is probed through `127.0.0.1`) and expects a 200. For an agent, which has no port, it checks that the liveness file in `MAINTENANT_DATA_DIR` was refreshed in the last 60 seconds. The health check reads only these two environment variables, never the flags given to the server: inside the container, set the listen address and the data directory with `MAINTENANT_ADDR` and `MAINTENANT_DATA_DIR`, not with `--addr` and `--data-dir`, or the container stays `unhealthy`. Schema migrations run before the listener opens: the container stays `starting` while they work, and reports `unhealthy` only if they run past the start period.
 
 ---
 
@@ -262,7 +262,7 @@ curl http://localhost:8080/api/v1/health
 Expected response:
 
 ```json
-{"status":"ok","version":"1.11.0","runtime":{"name":"docker","connected":true},"storage":{"engine":"sqlite","connected":true,"peers":0}}
+{"status":"ok","version":"1.13.1","runtime":{"name":"docker","connected":true},"storage":{"engine":"sqlite","connected":true,"peers":0}}
 ```
 
 `version` is the running version. `runtime.name` is `docker` or `kubernetes`, and `runtime.connected` is `false` while the instance runs in degraded mode without a reachable runtime. `storage.engine` is `sqlite` or `postgres`, and `storage.peers` counts the other instances working on the same database. The endpoint answers 200 even when the database is momentarily unreachable, so it can back a liveness probe: read the outage from `storage.connected`.

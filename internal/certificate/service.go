@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kolapsis/maintenant/internal/agentevent"
+	"github.com/kolapsis/maintenant/internal/container"
 	"github.com/kolapsis/maintenant/internal/event"
 	"github.com/kolapsis/maintenant/internal/extension"
 	"github.com/kolapsis/maintenant/internal/uid"
@@ -63,6 +65,8 @@ type Service struct {
 	targets HTTPSTargets
 	mu      sync.Mutex
 	limitMu sync.Mutex
+
+	agentRows container.AgentRowBudget
 
 	// manualChecks holds the monitor ids with an on-demand check in flight.
 	manualChecks sync.Map
@@ -236,15 +240,8 @@ func (s *Service) CreateStandalone(ctx context.Context, input CreateCertificateI
 		return nil, nil, ErrDuplicateMonitor
 	}
 
-	fits, err := s.newMonitorFits(ctx)
-	if err != nil {
+	if err := s.createWithinLimit(ctx, monitor); err != nil {
 		return nil, nil, err
-	}
-	if !fits {
-		return nil, nil, ErrLimitReached
-	}
-	if _, err := s.store.CreateMonitor(ctx, monitor); err != nil {
-		return nil, nil, fmt.Errorf("create standalone monitor: %w", err)
 	}
 	s.applyLimitLogged(ctx)
 
@@ -479,6 +476,12 @@ func (s *Service) SyncAgentCerts(ctx context.Context, agentID, containerExternal
 		if existing != nil {
 			continue
 		}
+		if err := s.reserveAgentLabelMonitor(ctx, agentID); err != nil {
+			if !errors.Is(err, agentevent.ErrInvalid) {
+				s.logger.Error("count agent cert monitors", "error", err, "agent_id", agentID)
+			}
+			continue
+		}
 
 		monitor := &CertMonitor{
 			Hostname:             p.Hostname,
@@ -665,6 +668,14 @@ func (s *Service) CheckNow(ctx context.Context, monitorID string) (*CertMonitor,
 
 // A pushed scan (endpoint probe, agent) comes far more often than the monitor's interval: it is stored once per interval or when its outcome changes.
 func (s *Service) processCheckResult(ctx context.Context, monitor *CertMonitor, raw *CheckCertificateResult, pushed bool) *CertCheckResult {
+	result, err := s.applyCheckResult(ctx, monitor, raw, pushed)
+	if err != nil {
+		s.logger.Error("process cert check result", "error", err, "monitor_id", monitor.ID)
+	}
+	return result
+}
+
+func (s *Service) applyCheckResult(ctx context.Context, monitor *CertMonitor, raw *CheckCertificateResult, pushed bool) (*CertCheckResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -674,6 +685,9 @@ func (s *Service) processCheckResult(ctx context.Context, monitor *CertMonitor, 
 
 	previous, err := s.store.GetLatestCheckResult(ctx, monitor.ID)
 	if err != nil {
+		if pushed {
+			return nil, fmt.Errorf("read latest cert check result: %w", err)
+		}
 		s.logger.Error("read latest cert check result", "error", err, "monitor_id", monitor.ID)
 	}
 
@@ -724,9 +738,12 @@ func (s *Service) processCheckResult(ctx context.Context, monitor *CertMonitor, 
 		monitor.NextCheckAt = &next
 	}
 
+	var storeErr error
 	interval := time.Duration(monitor.CheckIntervalSeconds) * time.Second
 	if !pushed || previous == nil || now.Sub(previous.CheckedAt) >= interval || !sameOutcome(previous, result) {
-		s.recordCheckResult(ctx, monitor, result, raw)
+		if err := s.recordCheckResult(ctx, monitor, result, raw); err != nil {
+			storeErr = errors.Join(storeErr, err)
+		}
 	}
 
 	// Evaluate alerts (US3)
@@ -734,7 +751,7 @@ func (s *Service) processCheckResult(ctx context.Context, monitor *CertMonitor, 
 
 	// Update monitor in DB
 	if err := s.store.UpdateMonitor(ctx, monitor); err != nil {
-		s.logger.Error("update cert monitor", "error", err, "monitor_id", monitor.ID)
+		storeErr = errors.Join(storeErr, fmt.Errorf("update cert monitor: %w", err))
 	}
 
 	s.logger.Debug("certificate: check result", "monitor_id", monitor.ID, "hostname", monitor.Hostname, "status", string(monitor.Status), "days_remaining", result.DaysRemaining())
@@ -753,17 +770,16 @@ func (s *Service) processCheckResult(ctx context.Context, monitor *CertMonitor, 
 		})
 	}
 
-	return result
+	return result, storeErr
 }
 
-func (s *Service) recordCheckResult(ctx context.Context, monitor *CertMonitor, result *CertCheckResult, raw *CheckCertificateResult) {
+func (s *Service) recordCheckResult(ctx context.Context, monitor *CertMonitor, result *CertCheckResult, raw *CheckCertificateResult) error {
 	checkID, err := s.store.InsertCheckResult(ctx, result)
 	if err != nil {
-		s.logger.Error("insert cert check result", "error", err, "monitor_id", monitor.ID)
-		return
+		return fmt.Errorf("insert cert check result: %w", err)
 	}
 	if len(raw.Chain) == 0 {
-		return
+		return nil
 	}
 	entries := make([]*CertChainEntry, len(raw.Chain))
 	for i, c := range raw.Chain {
@@ -779,6 +795,7 @@ func (s *Service) recordCheckResult(ctx context.Context, monitor *CertMonitor, r
 	if err := s.store.InsertChainEntries(ctx, entries); err != nil {
 		s.logger.Error("insert chain entries", "error", err, "monitor_id", monitor.ID)
 	}
+	return nil
 }
 
 // sameOutcome reports whether two scans saw the same certificate in the same state, at the second precision the store keeps.
@@ -1093,6 +1110,22 @@ func (s *Service) applyLimitLogged(ctx context.Context) {
 	if err := s.ApplyLimit(ctx); err != nil {
 		s.logger.Error("certificate: apply limit", "error", err)
 	}
+}
+
+func (s *Service) createWithinLimit(ctx context.Context, monitor *CertMonitor) error {
+	s.limitMu.Lock()
+	defer s.limitMu.Unlock()
+	fits, err := s.newMonitorFits(ctx)
+	if err != nil {
+		return err
+	}
+	if !fits {
+		return ErrLimitReached
+	}
+	if _, err := s.store.CreateMonitor(ctx, monitor); err != nil {
+		return fmt.Errorf("create standalone monitor: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) newMonitorFits(ctx context.Context) (bool, error) {

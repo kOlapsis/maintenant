@@ -7,6 +7,7 @@ import {
   fetchUpdates,
   fetchUpdateSummary,
   fetchHostOS as apiFetchHostOS,
+  fetchImages as apiFetchImages,
   triggerScan,
   fetchContainerUpdate,
   fetchCves,
@@ -21,13 +22,19 @@ import {
   type ImageUpdate,
   type UpdateSummary,
   type HostOS,
+  type ImageSupport,
   type EolTable,
   type CVEInfo,
   type RiskListResponse,
   type Exclusion,
 } from '@/services/updateApi'
 import { sseBus } from '@/services/sseBus'
+import { isLocalAgent } from '@/services/apiFetch'
 import { useEdition } from '@/composables/useEdition'
+
+function failure(e: unknown, fallback: string): string {
+  return e instanceof Error ? e.message : fallback
+}
 
 export const useUpdatesStore = defineStore('updates', () => {
   const { hasFeature } = useEdition()
@@ -35,12 +42,14 @@ export const useUpdatesStore = defineStore('updates', () => {
   const summary = ref<UpdateSummary | null>(null)
   const scanning = ref(false)
   const loading = ref(false)
+  const error = ref<string | null>(null)
   const containerCves = ref<Record<string, CVEInfo[]>>({})
   const riskScores = ref<RiskListResponse | null>(null)
   const exclusions = ref<Exclusion[]>([])
   const lastScan = ref<string>('')
   const nextScan = ref<string>('')
   const hosts = ref<HostOS[]>([])
+  const images = ref<ImageSupport[]>([])
   const eolTable = ref<EolTable | null>(null)
 
   const criticalCount = computed(() => summary.value?.counts?.critical ?? 0)
@@ -58,10 +67,12 @@ export const useUpdatesStore = defineStore('updates', () => {
     fetchSummary()
     fetchAllUpdates()
     fetchHostOSAction()
+    fetchImagesAction()
   }
 
   function onAgentUpdated() {
     fetchHostOSAction()
+    fetchImagesAction()
   }
 
   function onDetected(e: MessageEvent) {
@@ -115,6 +126,13 @@ export const useUpdatesStore = defineStore('updates', () => {
     fetchSummary()
   }
 
+  function onReconnected() {
+    fetchSummary()
+    fetchAllUpdates()
+    fetchHostOSAction()
+    fetchImagesAction()
+  }
+
   function connectSSE() {
     sseBus.on('update.scan_started', onScanStarted)
     sseBus.on('update.scan_completed', onScanCompleted)
@@ -124,6 +142,7 @@ export const useUpdatesStore = defineStore('updates', () => {
     sseBus.on('cve.detected', onCveDetected)
     sseBus.on('risk.updated', onRiskUpdated)
     sseBus.on('agent.updated', onAgentUpdated)
+    sseBus.on('sse.reconnected', onReconnected)
     sseBus.connect()
   }
 
@@ -136,18 +155,20 @@ export const useUpdatesStore = defineStore('updates', () => {
     sseBus.off('cve.detected', onCveDetected)
     sseBus.off('risk.updated', onRiskUpdated)
     sseBus.off('agent.updated', onAgentUpdated)
+    sseBus.off('sse.reconnected', onReconnected)
     sseBus.disconnect()
   }
 
   async function fetchAllUpdates(filters?: { status?: string; update_type?: string; min_risk?: number }) {
     loading.value = true
+    error.value = null
     try {
       const data = await fetchUpdates(filters)
       updates.value = data.updates || []
       lastScan.value = data.last_scan
       nextScan.value = data.next_scan
-    } catch {
-      // ignore
+    } catch (e) {
+      error.value = failure(e, 'Failed to load updates')
     } finally {
       loading.value = false
     }
@@ -156,8 +177,8 @@ export const useUpdatesStore = defineStore('updates', () => {
   async function fetchSummary() {
     try {
       summary.value = await fetchUpdateSummary()
-    } catch {
-      // ignore
+    } catch (e) {
+      error.value = failure(e, 'Failed to load the update summary')
     }
   }
 
@@ -166,6 +187,15 @@ export const useUpdatesStore = defineStore('updates', () => {
       const data = await apiFetchHostOS()
       hosts.value = data.hosts || []
       eolTable.value = data.eol_table ?? null
+    } catch {
+      // ignore
+    }
+  }
+
+  async function fetchImagesAction() {
+    try {
+      const data = await apiFetchImages()
+      images.value = data.images || []
     } catch {
       // ignore
     }
@@ -181,17 +211,18 @@ export const useUpdatesStore = defineStore('updates', () => {
           await fetchAllUpdates()
           clearInterval(poll)
         }
-      } catch {
+      } catch (e) {
         clearInterval(poll)
         scanning.value = false
+        error.value = failure(e, 'Lost track of the running scan')
       }
     }, 3000)
-    setTimeout(() => { clearInterval(poll); scanning.value = false }, 120_000)
   }
 
   async function startScan() {
     if (scanning.value) return
     scanning.value = true
+    error.value = null
     try {
       await triggerScan()
       pollUntilDone()
@@ -201,78 +232,56 @@ export const useUpdatesStore = defineStore('updates', () => {
         pollUntilDone()
       } else {
         scanning.value = false
+        error.value = failure(e, 'Failed to start the scan')
       }
     }
   }
 
-  async function fetchContainerCvesAction(containerId: string) {
+  async function fetchContainerCvesAction(containerId: string, agentId?: string | null) {
     if (!hasFeature('cve_enrichment')) return
-    try {
-      const data = await fetchContainerCves(containerId)
-      containerCves.value[containerId] = data.cves || []
-    } catch {
-      // ignore
-    }
+    const data = await fetchContainerCves(containerId, agentId)
+    containerCves.value[containerId] = data.cves || []
   }
 
   async function fetchRiskScoresAction() {
     if (!hasFeature('risk_scoring')) return
-    try {
-      riskScores.value = await fetchRiskScores()
-    } catch {
-      // ignore
-    }
+    riskScores.value = await fetchRiskScores()
   }
 
-  async function pinVersionAction(containerId: string, reason?: string) {
-    try {
-      await apiPinVersion(containerId, reason)
-      const idx = updates.value.findIndex(u => u.container_id === containerId)
-      const pinItem = updates.value[idx]
-      if (pinItem) pinItem.status = 'pinned'
-      await fetchSummary()
-    } catch {
-      // ignore
-    }
+  function entryIndex(containerId: string, agentId?: string | null) {
+    return updates.value.findIndex(u => u.container_id === containerId &&
+      (isLocalAgent(u.agent_id) ? isLocalAgent(agentId) : u.agent_id === agentId))
   }
 
-  async function unpinVersionAction(containerId: string) {
-    try {
-      await apiUnpinVersion(containerId)
-      const idx = updates.value.findIndex(u => u.container_id === containerId)
-      const unpinItem = updates.value[idx]
-      if (unpinItem) unpinItem.status = 'available'
-      await fetchSummary()
-    } catch {
-      // ignore
-    }
+  async function pinVersionAction(containerId: string, reason?: string, agentId?: string | null) {
+    await apiPinVersion(containerId, reason, agentId)
+    const idx = entryIndex(containerId, agentId)
+    const pinItem = updates.value[idx]
+    if (pinItem) pinItem.status = 'pinned'
+    await fetchSummary()
+  }
+
+  async function unpinVersionAction(containerId: string, agentId?: string | null) {
+    await apiUnpinVersion(containerId, agentId)
+    const idx = entryIndex(containerId, agentId)
+    const unpinItem = updates.value[idx]
+    if (unpinItem) unpinItem.status = 'available'
+    await fetchSummary()
   }
 
   async function fetchExclusionsAction() {
-    try {
-      const data = await fetchExclusions()
-      exclusions.value = data.exclusions || []
-    } catch {
-      // ignore
-    }
+    const data = await fetchExclusions()
+    exclusions.value = data.exclusions || []
   }
 
   async function addExclusionAction(pattern: string, patternType: string) {
-    try {
-      await apiAddExclusion(pattern, patternType)
-      await fetchExclusionsAction()
-    } catch {
-      // ignore
-    }
+    await apiAddExclusion(pattern, patternType)
+    await fetchExclusionsAction()
   }
 
   async function removeExclusionAction(id: string) {
-    try {
-      await apiRemoveExclusion(id)
-      await fetchExclusionsAction()
-    } catch {
-      // ignore
-    }
+    await apiRemoveExclusion(id)
+    await fetchExclusionsAction()
   }
 
   return {
@@ -280,12 +289,14 @@ export const useUpdatesStore = defineStore('updates', () => {
     summary,
     scanning,
     loading,
+    error,
     containerCves,
     riskScores,
     exclusions,
     lastScan,
     nextScan,
     hosts,
+    images,
     eolTable,
     criticalCount,
     recommendedCount,
@@ -296,6 +307,7 @@ export const useUpdatesStore = defineStore('updates', () => {
     fetchAllUpdates,
     fetchSummary,
     fetchHostOS: fetchHostOSAction,
+    fetchImages: fetchImagesAction,
     startScan,
     fetchContainerCves: fetchContainerCvesAction,
     fetchRiskScores: fetchRiskScoresAction,

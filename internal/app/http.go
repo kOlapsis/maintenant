@@ -104,6 +104,20 @@ func WithRequestTimeout(h http.Handler, timeout time.Duration) http.Handler {
 	})
 }
 
+// endStreamsWith ends every streaming request once streams is cancelled, so open dashboards do not hold a server shutdown.
+func endStreamsWith(streams context.Context, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if IsStreamingPath(r.URL.Path) {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			stop := context.AfterFunc(streams, cancel)
+			defer stop()
+			r = r.WithContext(ctx)
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
 // inlineScriptRe matches a <script> element and captures its attributes and its
 // body. One carrying a src attribute is fetched from the origin and is already
 // covered by 'self'; only an inline body needs a hash.
@@ -282,6 +296,29 @@ func forwardedHeadersWarning(logger *slog.Logger, trusted bool, next http.Handle
 
 const minMCPClientSecretLength = 32
 
+const (
+	oauthFormBodyLimit      = 64 << 10
+	defaultRequestBodyLimit = 1 << 20
+)
+
+func (a *App) requestBodyLimit() int64 {
+	if a.cfg.MaxBodySize > 0 {
+		return a.cfg.MaxBodySize
+	}
+	return defaultRequestBodyLimit
+}
+
+func limitBody(max int64, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > max {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, max)
+		next.ServeHTTP(w, r)
+	})
+}
+
 // warnWeakMCPClientSecret warns when the only credential the MCP OAuth flow checks is short enough to guess.
 func (a *App) warnWeakMCPClientSecret() {
 	n := utf8.RuneCountInString(a.cfg.MCP.ClientSecret)
@@ -316,6 +353,7 @@ func (a *App) buildHTTPServer() *http.Server {
 		if oauthConfigured {
 			a.warnWeakMCPClientSecret()
 			mcpOAuthStore := store.NewMCPOAuthStore(a.db)
+			mcpOAuthStore.BindClientSecret(mcpoauth.HashToken(a.cfg.MCP.ClientSecret))
 			oauthSrv := mcpoauth.NewOAuthServer(mcpoauth.Config{
 				ClientID:            a.cfg.MCP.ClientID,
 				ClientSecret:        a.cfg.MCP.ClientSecret,
@@ -324,8 +362,8 @@ func (a *App) buildHTTPServer() *http.Server {
 			}, mcpOAuthStore, a.logger.With("component", "mcp-oauth"))
 
 			topMux.HandleFunc("/.well-known/oauth-authorization-server", oauthSrv.HandleAuthServerMetadata)
-			topMux.Handle("/oauth/authorize", a.rl.Middleware(http.HandlerFunc(oauthSrv.HandleAuthorize)))
-			topMux.Handle("/oauth/token", a.rl.Middleware(http.HandlerFunc(oauthSrv.HandleToken)))
+			topMux.Handle("/oauth/authorize", a.rl.Middleware(limitBody(oauthFormBodyLimit, http.HandlerFunc(oauthSrv.HandleAuthorize))))
+			topMux.Handle("/oauth/token", a.rl.Middleware(limitBody(oauthFormBodyLimit, http.HandlerFunc(oauthSrv.HandleToken))))
 
 			topMux.Handle("/.well-known/oauth-protected-resource",
 				mcpauth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
@@ -342,7 +380,9 @@ func (a *App) buildHTTPServer() *http.Server {
 			})
 			mcpHandler = authMiddleware(mcpHandler)
 
-			go mcpoauth.StartCleanup(context.Background(), mcpOAuthStore, a.logger.With("component", "mcp-oauth-cleanup"))
+			a.mcpOAuthCleanup = func(ctx context.Context) {
+				mcpoauth.StartCleanup(ctx, mcpOAuthStore, a.logger.With("component", "mcp-oauth-cleanup"))
+			}
 
 			a.logger.Info("MCP server enabled with OAuth2 auth", "client_id", a.cfg.MCP.ClientID)
 		} else if a.cfg.MCP.AllowUnauthenticated {
@@ -351,7 +391,7 @@ func (a *App) buildHTTPServer() *http.Server {
 			a.logger.Warn("MCP server enabled WITHOUT auth — /mcp answers anyone who reaches it",
 				"opt_out", "MAINTENANT_MCP_ALLOW_UNAUTHENTICATED")
 		}
-		mcpHandler = a.rl.Middleware(mcpHandler)
+		mcpHandler = a.rl.Middleware(limitBody(a.requestBodyLimit(), mcpHandler))
 		topMux.Handle("/mcp", mcpHandler)
 		topMux.Handle("/mcp/", mcpHandler)
 	}
@@ -378,6 +418,10 @@ func (a *App) buildHTTPServer() *http.Server {
 	handler := SecurityHeaders(contentSecurityPolicy(indexHTML))(
 		WithRequestTimeout(v1.DemoModeGuard(a.cfg.DemoMode, a.cfg.DemoToken)(
 			statusHostFilter(statusHost, urlHostname(a.cfg.BaseURL), hostGuard(a.cfg.AllowedHostSet(), forwardedHeadersWarning(a.logger, trusted, topMux)))), 10*time.Second))
+
+	streams, endStreams := context.WithCancel(context.Background())
+	a.endStreams = endStreams
+	handler = endStreamsWith(streams, handler)
 
 	return &http.Server{
 		Addr:         a.cfg.Addr,

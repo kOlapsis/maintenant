@@ -144,6 +144,37 @@ func (m *svcStore) DeleteContainerByID(_ context.Context, id string) error {
 	return nil
 }
 
+func (m *svcStore) CountAgentContainers(_ context.Context, agentID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, c := range m.byID {
+		if c.AgentID == agentID {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *svcStore) DeleteOldestArchivedContainers(_ context.Context, agentID string, limit int) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var archived []*Container
+	for _, c := range m.byID {
+		if c.AgentID == agentID && c.Archived {
+			archived = append(archived, c)
+		}
+	}
+	sort.Slice(archived, func(i, j int) bool { return archived[i].ArchivedAt.Before(*archived[j].ArchivedAt) })
+	if len(archived) > limit {
+		archived = archived[:limit]
+	}
+	for _, c := range archived {
+		delete(m.byID, c.ID)
+	}
+	return int64(len(archived)), nil
+}
+
 func (m *svcStore) InsertTransition(_ context.Context, t *StateTransition) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -390,7 +421,7 @@ func TestService_HandleStateChange_LogFetcherSkippedForRemote(t *testing.T) {
 	c.AgentID = "agent-remote"
 	store.seed(c)
 
-	svc.handleStateChange(context.Background(), makeTestEvent("die", c.ExternalID), StateExited)
+	require.NoError(t, svc.handleStateChange(context.Background(), makeTestEvent("die", c.ExternalID), StateExited))
 	assert.Equal(t, 0, lf.calls, "logFetcher should not be called for remote containers")
 
 	// Local container (AgentID nil): logFetcher IS called on die.
@@ -401,7 +432,7 @@ func TestService_HandleStateChange_LogFetcherSkippedForRemote(t *testing.T) {
 	c2 := makeTestContainer(extID("local"), StateRunning)
 	store2.seed(c2)
 
-	svc2.handleStateChange(context.Background(), makeTestEvent("die", c2.ExternalID), StateExited)
+	require.NoError(t, svc2.handleStateChange(context.Background(), makeTestEvent("die", c2.ExternalID), StateExited))
 	assert.Equal(t, 1, lf2.calls, "logFetcher should be called for local containers")
 }
 

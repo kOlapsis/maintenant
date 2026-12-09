@@ -103,7 +103,12 @@ type Service struct {
 	agentDetailsMu sync.RWMutex
 	agentDetails   map[agentContainerKey]AgentDetails
 
-	localStarts sync.Map // external ID -> time.Time of the last start event
+	agentRows AgentRowBudget
+
+	localStarts   sync.Map // external ID -> time.Time of the last start event
+	cleanRestarts sync.Map // external ID of a local container whose restart policy restarts a clean exit
+
+	localMu sync.Mutex // serializes local runtime events against Reconcile
 }
 
 // NewService creates a new container service with all dependencies.
@@ -150,38 +155,52 @@ func (s *Service) SetEventCallback(cb EventCallback) {
 	s.onEvent = cb
 }
 
-// ProcessEvent handles a single container/workload event.
+// ProcessEvent handles a single container/workload event; a store error is logged where it happens.
 func (s *Service) ProcessEvent(ctx context.Context, evt ContainerEvent) {
+	if uid.Agent(evt.AgentID) == uid.LocalAgent {
+		s.localMu.Lock()
+		defer s.localMu.Unlock()
+	}
+	_ = s.processEvent(ctx, evt)
+}
+
+func (s *Service) processEvent(ctx context.Context, evt ContainerEvent) error {
 	s.logger.Debug("container: event received", "action", evt.Action, "external_id", evt.ExternalID)
 	switch evt.Action {
 	case "start":
 		if uid.Agent(evt.AgentID) == uid.LocalAgent && !evt.Timestamp.IsZero() {
 			s.localStarts.Store(evt.ExternalID, evt.Timestamp)
 		}
-		s.handleStateChange(ctx, evt, StateRunning)
+		return s.handleStateChange(ctx, evt, StateRunning)
 	case "stop":
 		// Docker sends "die" before "stop". If the container exited cleanly (exit 0),
 		// the die handler already set StateCompleted — don't overwrite it with StateExited.
 		c, _ := s.lookup(ctx, evt)
 		if c != nil && c.State == StateCompleted {
-			return
+			return nil
 		}
-		s.handleStateChange(ctx, evt, StateExited)
+		if c != nil && c.State == StateRestarting { // stopped by hand: the restart policy will not start it again
+			return s.handleStateChange(ctx, evt, StateCompleted)
+		}
+		return s.handleStateChange(ctx, evt, StateExited)
 	case "die":
 		if evt.ExitCode != "" && IsCleanExit(parseExitCode(evt.ExitCode), evt.OOMKilled) {
-			s.handleStateChange(ctx, evt, StateCompleted)
-		} else {
-			s.handleStateChange(ctx, evt, StateExited)
+			if _, restarts := s.cleanRestarts.Load(evt.ExternalID); restarts && uid.Agent(evt.AgentID) == uid.LocalAgent {
+				return s.handleStateChange(ctx, evt, StateRestarting)
+			}
+			return s.handleStateChange(ctx, evt, StateCompleted)
 		}
+		return s.handleStateChange(ctx, evt, StateExited)
 	case "pause":
-		s.handleStateChange(ctx, evt, StatePaused)
+		return s.handleStateChange(ctx, evt, StatePaused)
 	case "unpause":
-		s.handleStateChange(ctx, evt, StateRunning)
+		return s.handleStateChange(ctx, evt, StateRunning)
 	case "destroy":
-		s.handleDestroy(ctx, evt)
+		return s.handleDestroy(ctx, evt)
 	case "health_status":
-		s.handleHealthChange(ctx, evt)
+		return s.handleHealthChange(ctx, evt)
 	}
+	return nil
 }
 
 func (s *Service) lookup(ctx context.Context, evt ContainerEvent) (*Container, error) {
@@ -208,26 +227,50 @@ func (s *Service) timelineAt(ctx context.Context, c *Container, ts time.Time) (C
 	return state, c.HealthStatus, nil
 }
 
-func (s *Service) handleStateChange(ctx context.Context, evt ContainerEvent, newState ContainerState) {
+// adoptLateTransition gives t the id of the next transition when that one records the same change, seen later by an inventory, and reports whether t ends the timeline.
+func (s *Service) adoptLateTransition(ctx context.Context, c *Container, t *StateTransition) (adopted, latest bool, err error) {
+	window, err := s.store.GetTransitionsInWindow(ctx, c.ID, t.Timestamp, time.Now().Add(maxInventoryLead))
+	if err != nil {
+		return false, false, err
+	}
+	var later []*StateTransition
+	for _, w := range window {
+		if w.Timestamp.Unix() > t.Timestamp.Unix() {
+			later = append(later, w)
+		}
+	}
+	if len(later) == 0 {
+		return false, true, nil
+	}
+	if later[0].PreviousState != t.PreviousState || later[0].NewState != t.NewState {
+		return false, false, nil
+	}
+	t.ID = later[0].ID
+	return true, len(later) == 1, nil
+}
+
+const maxInventoryLead = time.Hour
+
+func (s *Service) handleStateChange(ctx context.Context, evt ContainerEvent, newState ContainerState) error {
 	c, err := s.lookup(ctx, evt)
 	if err != nil {
 		s.logger.Error("get container for state change", "external_id", shortID(evt.ExternalID), "error", err)
-		return
+		return err
 	}
 	if c == nil {
 		if newState != StateRunning || s.discoverer == nil || uid.Agent(evt.AgentID) != uid.LocalAgent {
 			s.logger.Debug("unknown container event, skipping", "external_id", shortID(evt.ExternalID), "action", evt.Action)
-			return
+			return nil
 		}
 		// New container started after initial reconciliation — discover it.
 		s.logger.Info("new container detected, running reconciliation", "external_id", shortID(evt.ExternalID))
-		if err := s.Reconcile(ctx, s.discoverer); err != nil {
+		if err := s.reconcile(ctx, s.discoverer); err != nil {
 			s.logger.Error("on-demand reconciliation failed", "error", err)
 		}
-		return
+		return nil
 	}
 	if c.IsIgnored {
-		return
+		return nil
 	}
 
 	previousState := c.State
@@ -235,13 +278,13 @@ func (s *Service) handleStateChange(ctx context.Context, evt ContainerEvent, new
 		previousState, _, err = s.timelineAt(ctx, c, evt.Timestamp)
 		if err != nil {
 			s.logger.Error("read timeline for replayed state change", "container_id", c.ID, "error", err)
-			return
+			return err
 		}
 	}
 
 	if previousState == newState {
 		s.logger.Debug("container: state unchanged, skipping", "container_id", c.ID, "state", string(previousState))
-		return
+		return nil
 	}
 
 	if !evt.Replayed {
@@ -250,7 +293,7 @@ func (s *Service) handleStateChange(ctx context.Context, evt ContainerEvent, new
 
 		if err := s.store.UpdateContainer(ctx, c); err != nil {
 			s.logger.Error("update container state", "id", c.ID, "error", err)
-			return
+			return err
 		}
 
 		s.logger.Info("container: state changed", "container_id", c.ID, "name", c.Name, "previous_state", string(previousState), "new_state", string(newState))
@@ -263,6 +306,20 @@ func (s *Service) handleStateChange(ctx context.Context, evt ContainerEvent, new
 		PreviousState: previousState,
 		NewState:      newState,
 		Timestamp:     evt.Timestamp,
+	}
+	if evt.Replayed {
+		adopted, latest, err := s.adoptLateTransition(ctx, c, transition)
+		if err != nil {
+			s.logger.Error("read timeline for replayed state change", "container_id", c.ID, "error", err)
+			return err
+		}
+		if latest && c.State == newState && (adopted || evt.Timestamp.After(c.LastStateChangeAt)) {
+			c.LastStateChangeAt = evt.Timestamp
+			if err := s.store.UpdateContainer(ctx, c); err != nil {
+				s.logger.Error("update container state change time", "id", c.ID, "error", err)
+				return err
+			}
+		}
 	}
 
 	if evt.ExitCode != "" {
@@ -282,18 +339,18 @@ func (s *Service) handleStateChange(ctx context.Context, evt ContainerEvent, new
 		}
 	}
 
-	if _, err := s.store.InsertTransition(ctx, transition); err != nil {
-		s.logger.Error("insert transition", "container_id", c.ID, "error", err)
+	_, transitionErr := s.store.InsertTransition(ctx, transition)
+	if transitionErr != nil {
+		s.logger.Error("insert transition", "container_id", c.ID, "error", transitionErr)
 	}
 
 	if evt.Replayed {
-		return
+		return transitionErr
 	}
 
 	// Check restart threshold (T030)
-	// Trigger on any transition back to running from a crash state.
-	// Docker emits die→start (exited→running) during crash-loops; the
-	// "restarting" state only appears in static discovery snapshots.
+	// Trigger on any transition back to running from a crash state, or from a clean exit the restart policy restarts.
+	// Docker emits die→start (exited→running) during crash-loops.
 	if newState == StateRunning && (previousState == StateRestarting || previousState == StateExited) && s.restartChecker != nil {
 		result, err := s.restartChecker.Check(ctx, c)
 		if err != nil {
@@ -323,6 +380,7 @@ func (s *Service) handleStateChange(ctx context.Context, evt ContainerEvent, new
 		"timestamp":      evt.Timestamp,
 		"agent_id":       c.AgentID,
 	})
+	return transitionErr
 }
 
 // fetchExitSnippet returns the log lines since the container's last known start, or the unbounded snippet when that start is unknown.
@@ -346,22 +404,23 @@ func (s *Service) fetchExitSnippet(ctx context.Context, externalID string, exite
 	return s.logFetcher.FetchLogSnippet(ctx, externalID)
 }
 
-func (s *Service) handleDestroy(ctx context.Context, evt ContainerEvent) {
+func (s *Service) handleDestroy(ctx context.Context, evt ContainerEvent) error {
 	s.localStarts.Delete(evt.ExternalID)
+	s.cleanRestarts.Delete(evt.ExternalID)
 	c, err := s.lookup(ctx, evt)
 	if err != nil {
 		s.logger.Error("get container for destroy", "external_id", shortID(evt.ExternalID), "error", err)
-		return
+		return err
 	}
 	if c == nil {
 		s.logger.Debug("container: destroy for unknown container", "external_id", evt.ExternalID)
-		return
+		return nil
 	}
 
 	now := evt.Timestamp
 	if err := s.store.ArchiveContainer(ctx, c.ID, now); err != nil {
 		s.logger.Error("archive container", "external_id", shortID(evt.ExternalID), "error", err)
-		return
+		return err
 	}
 	s.untrackRestartAlert(c.ID)
 
@@ -371,16 +430,17 @@ func (s *Service) handleDestroy(ctx context.Context, evt ContainerEvent) {
 		"archived_at": now,
 		"agent_id":    c.AgentID,
 	})
+	return nil
 }
 
-func (s *Service) handleHealthChange(ctx context.Context, evt ContainerEvent) {
+func (s *Service) handleHealthChange(ctx context.Context, evt ContainerEvent) error {
 	c, err := s.lookup(ctx, evt)
 	if err != nil {
 		s.logger.Error("get container for health change", "external_id", shortID(evt.ExternalID), "error", err)
-		return
+		return err
 	}
 	if c == nil || c.IsIgnored {
-		return
+		return nil
 	}
 
 	state, previousHealth := c.State, c.HealthStatus
@@ -389,11 +449,12 @@ func (s *Service) handleHealthChange(ctx context.Context, evt ContainerEvent) {
 		state, previousHealth, err = s.timelineAt(ctx, c, evt.Timestamp)
 		if err != nil {
 			s.logger.Error("read timeline for replayed health change", "container_id", c.ID, "error", err)
-			return
+			return err
 		}
-		if previousHealth != nil && *previousHealth == newHealth {
-			return
-		}
+	}
+	if previousHealth != nil && *previousHealth == newHealth {
+		s.logger.Debug("container: health unchanged, skipping", "container_id", c.ID, "health", string(newHealth))
+		return nil
 	}
 	s.logger.Debug("container: health changed", "container_id", c.ID, "name", c.Name, "previous_health", previousHealth, "new_health", string(newHealth), "replayed", evt.Replayed)
 
@@ -403,7 +464,7 @@ func (s *Service) handleHealthChange(ctx context.Context, evt ContainerEvent) {
 
 		if err := s.store.UpdateContainer(ctx, c); err != nil {
 			s.logger.Error("update container health", "id", c.ID, "error", err)
-			return
+			return err
 		}
 	}
 
@@ -416,12 +477,13 @@ func (s *Service) handleHealthChange(ctx context.Context, evt ContainerEvent) {
 		NewHealth:      &newHealth,
 		Timestamp:      evt.Timestamp,
 	}
-	if _, err := s.store.InsertTransition(ctx, transition); err != nil {
-		s.logger.Error("insert health transition", "container_id", c.ID, "error", err)
+	_, transitionErr := s.store.InsertTransition(ctx, transition)
+	if transitionErr != nil {
+		s.logger.Error("insert health transition", "container_id", c.ID, "error", transitionErr)
 	}
 
 	if evt.Replayed {
-		return
+		return transitionErr
 	}
 
 	s.emitEvent(event.ContainerHealthChanged, map[string]interface{}{
@@ -432,6 +494,26 @@ func (s *Service) handleHealthChange(ctx context.Context, evt ContainerEvent) {
 		"timestamp":       evt.Timestamp,
 		"agent_id":        c.AgentID,
 	})
+	return transitionErr
+}
+
+// clearStoppedHealth drops the health a stopped container still holds and announces it.
+func (s *Service) clearStoppedHealth(ctx context.Context, c *Container) error {
+	previousHealth := c.HealthStatus
+	c.HealthStatus = nil
+	if err := s.store.UpdateContainer(ctx, c); err != nil {
+		s.logger.Error("clear stopped container health", "id", c.ID, "error", err)
+		return err
+	}
+	s.emitEvent(event.ContainerHealthChanged, map[string]interface{}{
+		"id":              c.ID,
+		"container_name":  c.Name,
+		"health_status":   nil,
+		"previous_health": previousHealth,
+		"timestamp":       c.LastStateChangeAt,
+		"agent_id":        c.AgentID,
+	})
+	return nil
 }
 
 func (s *Service) emitEvent(eventType string, data interface{}) {
@@ -467,9 +549,14 @@ func (s *Service) ListContainers(ctx context.Context, opts ListContainersOpts) (
 	return s.store.ListContainers(ctx, opts)
 }
 
-// Reconcile compares stored container states with actual runtime state
-// and generates synthetic transitions for changes that occurred while maintenant was offline.
+// Reconcile aligns the stored local containers with the runtime's actual state: state, health, replica counts, labels and image.
 func (s *Service) Reconcile(ctx context.Context, discoverer RuntimeDiscoverer) error {
+	s.localMu.Lock()
+	defer s.localMu.Unlock()
+	return s.reconcile(ctx, discoverer)
+}
+
+func (s *Service) reconcile(ctx context.Context, discoverer RuntimeDiscoverer) error {
 	current, err := discoverer.DiscoverAll(ctx)
 	if err != nil {
 		return fmt.Errorf("reconcile discover: %w", err)
@@ -478,6 +565,11 @@ func (s *Service) Reconcile(ctx context.Context, discoverer RuntimeDiscoverer) e
 	currentByExternalID := make(map[string]*Container, len(current))
 	for _, c := range current {
 		currentByExternalID[c.ExternalID] = c
+		if c.RestartsOnCleanExit {
+			s.cleanRestarts.Store(c.ExternalID, struct{}{})
+		} else {
+			s.cleanRestarts.Delete(c.ExternalID)
+		}
 	}
 
 	// Scoped to the local runtime: discoverer only sees the server's own daemon,
@@ -490,7 +582,7 @@ func (s *Service) Reconcile(ctx context.Context, discoverer RuntimeDiscoverer) e
 		return fmt.Errorf("reconcile list stored: %w", err)
 	}
 
-	s.logger.Info("container: reconcile started", "stored_count", len(stored), "discovered_count", len(current))
+	s.logger.Debug("container: reconcile started", "stored_count", len(stored), "discovered_count", len(current))
 
 	now := time.Now()
 
@@ -517,15 +609,26 @@ func (s *Service) Reconcile(ctx context.Context, discoverer RuntimeDiscoverer) e
 
 		labelsChanged := sc.adoptLabelFields(dc)
 
-		if sc.State == dc.State && (metadataChanged || labelsChanged) {
+		countsChanged := sc.PodCount != dc.PodCount || sc.ReadyCount != dc.ReadyCount || sc.ErrorDetail != dc.ErrorDetail
+		if countsChanged {
+			sc.PodCount, sc.ReadyCount, sc.ErrorDetail = dc.PodCount, dc.ReadyCount, dc.ErrorDetail
+		}
+
+		previousState := sc.State
+		stateChanged := previousState != dc.State
+		if stateChanged {
+			sc.State = dc.State
+			sc.LastStateChangeAt = now
+		}
+
+		if stateChanged || metadataChanged || labelsChanged || countsChanged {
 			if err := s.store.UpdateContainer(ctx, sc); err != nil {
 				s.logger.Error("reconcile update", "container_id", sc.ID, "error", err)
+				continue
 			}
 		}
 
-		// Check for state changes
-		if sc.State != dc.State {
-			previousState := sc.State
+		if stateChanged {
 			transition := &StateTransition{
 				ContainerID:   sc.ID,
 				PreviousState: previousState,
@@ -536,17 +639,25 @@ func (s *Service) Reconcile(ctx context.Context, discoverer RuntimeDiscoverer) e
 				s.logger.Error("reconcile transition", "container_id", sc.ID, "error", err)
 			}
 
-			sc.State = dc.State
-			sc.LastStateChangeAt = now
-			if err := s.store.UpdateContainer(ctx, sc); err != nil {
-				s.logger.Error("reconcile update", "container_id", sc.ID, "error", err)
-			}
-
 			if !sc.IsIgnored {
 				s.emitEvent(event.ContainerStateChanged, map[string]interface{}{
 					"id": sc.ID, "state": dc.State, "previous_state": previousState, "timestamp": now, "agent_id": sc.AgentID,
 				})
 			}
+		}
+
+		switch {
+		case dc.HealthStatus != nil && (sc.HealthStatus == nil || *sc.HealthStatus != *dc.HealthStatus):
+			_ = s.processEvent(ctx, ContainerEvent{
+				Action:       "health_status",
+				AgentID:      sc.AgentID,
+				ExternalID:   sc.ExternalID,
+				Name:         sc.Name,
+				HealthStatus: string(*dc.HealthStatus),
+				Timestamp:    now,
+			})
+		case dc.HealthStatus == nil && sc.HealthStatus != nil && sc.State.stopped() && !sc.IsIgnored:
+			_ = s.clearStoppedHealth(ctx, sc)
 		}
 	}
 
@@ -586,7 +697,7 @@ func (s *Service) Reconcile(ctx context.Context, discoverer RuntimeDiscoverer) e
 		}
 	}
 
-	s.logger.Info("container: reconcile completed")
+	s.logger.Debug("container: reconcile completed")
 
 	return nil
 }

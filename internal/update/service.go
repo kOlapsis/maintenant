@@ -4,17 +4,21 @@
 package update
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"github.com/kolapsis/maintenant/internal/eol"
 	"github.com/kolapsis/maintenant/internal/event"
 	"github.com/kolapsis/maintenant/internal/uid"
 )
@@ -39,6 +43,11 @@ type ContainerLister interface {
 	ListContainerInfos(ctx context.Context) ([]ContainerInfo, error)
 }
 
+// EOLTableProvider serves the support table in force.
+type EOLTableProvider interface {
+	Current() eol.Table
+}
+
 // Deps holds all dependencies for the update Service.
 type Deps struct {
 	Store         UpdateStore        // required
@@ -48,6 +57,7 @@ type Deps struct {
 	Enricher      Enricher           // optional — defaults to no-op
 	EventCallback EventCallback      // optional — nil-safe
 	AlertChan     chan<- interface{} // optional — nil-safe
+	EOL           EOLTableProvider   // optional, nil-safe
 }
 
 // Service orchestrates update detection and notification.
@@ -59,6 +69,7 @@ type Service struct {
 	logger        *slog.Logger
 	eventCallback EventCallback
 	alertChan     chan<- interface{}
+	eolTables     EOLTableProvider
 	interval      time.Duration
 
 	mu           sync.RWMutex
@@ -66,6 +77,7 @@ type Service struct {
 	nextScanTime time.Time
 	scanning     bool
 	appCtx       context.Context // application-scoped context for background scans
+	triggered    sync.WaitGroup
 }
 
 // NewService creates the update intelligence service.
@@ -101,6 +113,7 @@ func NewService(d Deps) *Service {
 		enricher:      enricher,
 		eventCallback: d.EventCallback,
 		alertChan:     d.AlertChan,
+		eolTables:     d.EOL,
 	}
 }
 
@@ -111,7 +124,9 @@ func (s *Service) SetEventCallback(fn EventCallback) {
 
 // Start begins the periodic scan loop. Blocks until ctx is canceled.
 func (s *Service) Start(ctx context.Context) {
+	s.mu.Lock()
 	s.appCtx = ctx
+	s.mu.Unlock()
 	s.logger.Info("starting update intelligence service", "interval", s.interval)
 
 	// Run the first scan after a short delay to let containers start
@@ -136,23 +151,30 @@ func (s *Service) Start(ctx context.Context) {
 	}
 }
 
+// ErrScanInProgress is returned by TriggerScan while a scan runs.
+var ErrScanInProgress = errors.New("scan already in progress")
+
 // TriggerScan starts an immediate scan. Returns the scan ID.
 // The scan runs with the application-scoped context (not the HTTP request context),
 // so it survives after the triggering request completes.
 func (s *Service) TriggerScan(_ context.Context) (string, error) {
-	s.mu.RLock()
-	if s.scanning {
-		s.mu.RUnlock()
-		return "", fmt.Errorf("scan already in progress")
+	s.mu.Lock()
+	ctx, scanning := s.appCtx, s.scanning
+	s.scanning = true
+	s.mu.Unlock()
+	if scanning {
+		return "", ErrScanInProgress
 	}
-	s.mu.RUnlock()
-
-	ctx := s.appCtx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go s.runScan(ctx)
+	s.triggered.Go(func() { s.scan(ctx) })
 	return "", nil
+}
+
+// Wait blocks until the scans started by TriggerScan have returned.
+func (s *Service) Wait() {
+	s.triggered.Wait()
 }
 
 // GetLastScanTime returns when the last scan completed.
@@ -181,9 +203,9 @@ func (s *Service) GetUpdateSummary(ctx context.Context) (*UpdateSummary, error) 
 	return s.store.GetUpdateSummary(ctx)
 }
 
-// GetImageUpdateByContainer returns the latest update for a container.
-func (s *Service) GetImageUpdateByContainer(ctx context.Context, containerID string) (*ImageUpdate, error) {
-	return s.store.GetImageUpdateByContainer(ctx, containerID)
+// GetAgentImageUpdate returns the latest update for the container containerID runs on agentID.
+func (s *Service) GetAgentImageUpdate(ctx context.Context, agentID, containerID string) (*ImageUpdate, error) {
+	return s.store.GetAgentImageUpdate(ctx, agentID, containerID)
 }
 
 // ListImageUpdates returns filtered updates.
@@ -193,7 +215,7 @@ func (s *Service) ListImageUpdates(ctx context.Context, opts ListImageUpdatesOpt
 
 // GenerateUpdateCommand produces a shell command to update a container to latestTag, whose manifest is latestDigest.
 func (s *Service) GenerateUpdateCommand(c ContainerInfo, latestTag, latestDigest string) string {
-	if unsafeFields(c) {
+	if unsafeFields(c, latestTag, latestDigest) {
 		return ""
 	}
 	repo, currentTag, _ := ParseImageRef(c.Image)
@@ -212,25 +234,28 @@ func (s *Service) GenerateUpdateCommand(c ContainerInfo, latestTag, latestDigest
 
 	// Docker Compose
 	if isCompose(c) {
-		svc := shellQuote(c.OrchestrationUnit)
+		svc, compose := shellQuote(c.OrchestrationUnit), composeCommand(c)
 		// Compose pulls the tag written in the compose file, so a new tag has to be written there first.
 		if latestTag != currentTag {
-			return fmt.Sprintf("cd %s\n# Set the image of service %s to %s in the compose file, then:\ndocker compose pull %s\ndocker compose up -d %s",
-				composeDir(c), svc, shellQuote(repo+":"+latestTag), svc, svc)
+			return fmt.Sprintf("cd %s\n# Set the image of service %s to %s in the compose file, then:\n%s pull %s\n%s up -d %s",
+				composeDir(c), svc, shellQuote(repo+":"+latestTag), compose, svc, compose, svc)
 		}
-		return fmt.Sprintf("cd %s\ndocker compose pull %s\ndocker compose up -d --force-recreate %s",
-			composeDir(c), svc, svc)
+		return fmt.Sprintf("cd %s\n%s pull %s\n%s up -d --force-recreate %s",
+			composeDir(c), compose, svc, compose, svc)
 	}
 
-	// Standalone Docker container
-	ref, name := shellQuote(repo+":"+latestTag), shellQuote(c.Name)
-	return fmt.Sprintf("docker pull %s\ndocker stop %s && docker rm %s\ndocker run -d --name %s %s",
-		ref, name, name, name, ref)
+	return standalonePull(c, repo+":"+latestTag)
+}
+
+// standalonePull pulls ref and leaves the recreation of a standalone container to the operator, who alone knows its options.
+func standalonePull(c ContainerInfo, ref string) string {
+	ref = shellQuote(ref)
+	return fmt.Sprintf("docker pull %s\n# Recreate %s with the options it was started with, using %s", ref, shellQuote(c.Name), ref)
 }
 
 // GenerateRollbackCommand produces a shell command that puts a container back on the image it ran before the update, or "" when that image cannot be named.
 func (s *Service) GenerateRollbackCommand(c ContainerInfo, u *ImageUpdate) string {
-	if unsafeFields(c) {
+	if unsafeFields(c, u.Image, u.CurrentTag, u.PreviousDigest) {
 		return ""
 	}
 	ref := previousImageRef(u.Image, u.CurrentTag, u.PreviousDigest)
@@ -247,20 +272,17 @@ func (s *Service) GenerateRollbackCommand(c ContainerInfo, u *ImageUpdate) strin
 
 	// Docker Compose
 	if isCompose(c) {
-		svc, qref := shellQuote(c.OrchestrationUnit), shellQuote(ref)
+		svc, qref, compose := shellQuote(c.OrchestrationUnit), shellQuote(ref), composeCommand(c)
 		if u.LatestTag == u.CurrentTag {
 			// The compose file keeps the same tag: point that tag back at the previous image locally.
-			return fmt.Sprintf("cd %s\ndocker pull %s\ndocker tag %s %s\ndocker compose up -d --pull never --force-recreate %s",
-				composeDir(c), qref, qref, shellQuote(imageWithoutDigest(u.Image)), svc)
+			return fmt.Sprintf("cd %s\ndocker pull %s\ndocker tag %s %s\n%s up -d --pull never --force-recreate %s",
+				composeDir(c), qref, qref, shellQuote(imageWithoutDigest(u.Image)), compose, svc)
 		}
-		return fmt.Sprintf("cd %s\n# Set the image of service %s back to %s in the compose file, then:\ndocker compose up -d %s",
-			composeDir(c), svc, qref, svc)
+		return fmt.Sprintf("cd %s\n# Set the image of service %s back to %s in the compose file, then:\n%s up -d %s",
+			composeDir(c), svc, qref, compose, svc)
 	}
 
-	// Standalone Docker container
-	ref, name := shellQuote(ref), shellQuote(c.Name)
-	return fmt.Sprintf("docker pull %s\ndocker stop %s && docker rm %s\ndocker run -d --name %s %s",
-		ref, name, name, name, ref)
+	return standalonePull(c, ref)
 }
 
 // previousImageRef names the image a container ran before an update: by digest when known,
@@ -310,9 +332,14 @@ func isCompose(c ContainerInfo) bool {
 	return c.RuntimeType != "kubernetes" && c.OrchestrationGroup != "" && c.OrchestrationUnit != ""
 }
 
+// composeCommand names the project, so that one started under another name than its directory is the one acted on.
+func composeCommand(c ContainerInfo) string {
+	return "docker compose -p " + shellQuote(c.OrchestrationGroup)
+}
+
 func composeDir(c ContainerInfo) string {
 	d := c.ComposeWorkingDir
-	if d == "" || !filepath.IsAbs(d) || filepath.Clean(d) != d || hasControl(d) {
+	if d == "" || !filepath.IsAbs(d) || filepath.Clean(d) != d || unquotable(d) {
 		return "<compose-project-dir>"
 	}
 	return shellQuote(d)
@@ -329,47 +356,46 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func hasControl(s string) bool {
-	return strings.ContainsFunc(s, unicode.IsControl)
+func unquotable(s string) bool {
+	return strings.ContainsFunc(s, unicode.IsControl) || strings.Contains(s, "```")
 }
 
-// unsafeFields reports a control character in a value written into a command, which quoting cannot neutralise.
-func unsafeFields(c ContainerInfo) bool {
-	return slices.ContainsFunc([]string{c.Name, c.OrchestrationUnit, c.OrchestrationGroup, c.SwarmService, c.PodContainer, c.ControllerKind}, hasControl)
+// unsafeFields reports a control character or a code fence in a value written into a command, which quoting cannot neutralise.
+func unsafeFields(c ContainerInfo, others ...string) bool {
+	return slices.ContainsFunc(append(others, c.Name, c.Image, c.OrchestrationUnit, c.OrchestrationGroup, c.SwarmService, c.PodContainer, c.ControllerKind), unquotable)
 }
 
-// GenerateFixCommand produces a shell command to update a container to a specific CVE fix version.
-// Returns empty string if fixedInVersion is not a valid semver or is <= currentTag (prevents downgrades).
+var plainRelease = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+
+// GenerateFixCommand produces a shell command to update a container to the release that fixes a CVE, or "" when fixedInVersion is not a plain release above currentTag.
 func (s *Service) GenerateFixCommand(c ContainerInfo, currentTag, fixedInVersion string) string {
-	if fixedInVersion == "" {
+	fixed := strings.TrimPrefix(fixedInVersion, "v")
+	if !plainRelease.MatchString(fixed) {
 		return ""
 	}
-
-	fixVer, err := ParseTag(fixedInVersion)
+	versionPart, variant := splitVariant(currentTag)
+	fixVer, err := ParseTag(fixed)
 	if err != nil {
 		return ""
 	}
-
-	currentVer, err := ParseTag(currentTag)
-	if err != nil {
+	currentVer, err := ParseTag(versionPart)
+	if err != nil || !fixVer.GreaterThan(currentVer) {
 		return ""
 	}
-
-	// Prevent downgrades: only generate a command if a fix version > current
-	if !fixVer.GreaterThan(currentVer) {
-		return ""
+	if hasVPrefix(versionPart) {
+		fixed = "v" + fixed
 	}
-
-	return s.GenerateUpdateCommand(c, fixedInVersion, "")
+	return s.GenerateUpdateCommand(c, fixed+variant, "")
 }
 
 // IsFixedByUpdate returns true when the latest available tag already covers the CVE fix version.
-func (s *Service) IsFixedByUpdate(latestTag, fixedInVersion string) bool {
+func IsFixedByUpdate(latestTag, fixedInVersion string) bool {
 	if fixedInVersion == "" || latestTag == "" {
 		return false
 	}
 
-	latestVer, err := ParseTag(latestTag)
+	versionPart, _ := splitVariant(latestTag)
+	latestVer, err := ParseTag(versionPart)
 	if err != nil {
 		return false
 	}
@@ -395,6 +421,11 @@ func (s *Service) runScan(ctx context.Context) {
 	s.scanning = true
 	s.mu.Unlock()
 
+	s.scan(ctx)
+}
+
+// scan runs one scan for the caller that set s.scanning.
+func (s *Service) scan(ctx context.Context) {
 	defer func() {
 		s.mu.Lock()
 		s.scanning = false
@@ -432,42 +463,58 @@ func (s *Service) runScan(ctx context.Context) {
 	}
 
 	// Run scan
-	results, scanErrors := s.scanner.Scan(ctx, containers)
+	results, scanErrors, unreadable := s.scanner.scan(ctx, containers)
 
 	// Build container lookup for command generation
 	containerByID := make(map[string]ContainerInfo, len(containers))
 	for _, c := range containers {
-		containerByID[c.ExternalID] = c
+		containerByID[uid.Container(uid.Agent(c.AgentID), c.ExternalID)] = c
 	}
 
-	// A container whose scan failed keeps its pending update until a scan reaches its registry.
-	failed := make(map[string]bool, len(scanErrors))
+	// A container whose scan failed or whose image the registry would not show keeps its pending update until a scan reads its registry.
+	type hostName struct{ host, name string }
+	errored := make(map[string]bool, len(scanErrors))
 	for _, se := range scanErrors {
-		failed[se.ContainerName] = true
+		errored[se.ContainerID] = true
+	}
+	failed := make(map[hostName]bool, len(scanErrors)+len(unreadable))
+	for _, c := range unreadable {
+		failed[hostName{uid.Agent(c.AgentID), c.Name}] = true
+	}
+	for _, c := range containers {
+		if errored[c.ExternalID] {
+			failed[hostName{uid.Agent(c.AgentID), c.Name}] = true
+		}
 	}
 	scannedNames := make([]string, 0, len(containers))
 	var coveredHosts []string
 	for _, c := range containers {
-		if host := uid.Agent(c.AgentID); !slices.Contains(coveredHosts, host) {
+		host := uid.Agent(c.AgentID)
+		if !slices.Contains(coveredHosts, host) {
 			coveredHosts = append(coveredHosts, host)
 		}
-		if !failed[c.Name] {
+		if !failed[hostName{host, c.Name}] {
 			scannedNames = append(scannedNames, c.Name)
 		}
 	}
 
 	// Persist results
-	updatesFound := 0
-	for _, r := range results {
+	type persisted struct {
+		index  int
+		stored *ImageUpdate
+	}
+	var detected []persisted
+	for i := range results {
+		r := &results[i]
 		if !r.HasUpdate {
 			continue
 		}
 
-		riskScore := BaseRiskScore(r.UpdateType)
+		r.RiskScore = s.scanScore(*r)
 		u := &ImageUpdate{
 			ScanID:         scanID,
 			ContainerID:    r.ContainerID,
-			AgentID:        containerByID[r.ContainerID].AgentID,
+			AgentID:        r.AgentID,
 			ContainerName:  r.ContainerName,
 			Image:          r.Image,
 			CurrentTag:     r.CurrentTag,
@@ -475,8 +522,9 @@ func (s *Service) runScan(ctx context.Context) {
 			Registry:       r.Registry,
 			LatestTag:      r.LatestTag,
 			LatestDigest:   r.LatestDigest,
+			MajorTag:       r.MajorTag,
 			UpdateType:     r.UpdateType,
-			RiskScore:      riskScore,
+			RiskScore:      r.RiskScore,
 			PreviousDigest: r.PreviousDigest,
 			Status:         StatusAvailable,
 			DetectedAt:     time.Now(),
@@ -486,35 +534,14 @@ func (s *Service) runScan(ctx context.Context) {
 			s.logger.Error("update scan: persist update", "container", r.ContainerName, "error", err)
 			continue
 		}
-
-		updatesFound++
-
-		eventData := map[string]interface{}{
-			"container_id":   r.ContainerID,
-			"container_uid":  containerByID[r.ContainerID].UID,
-			"container_name": r.ContainerName,
-			"agent_id":       containerByID[r.ContainerID].AgentID,
-			"image":          r.Image,
-			"current_tag":    r.CurrentTag,
-			"latest_tag":     r.LatestTag,
-			"update_type":    string(r.UpdateType),
-			"risk_score":     riskScore,
-			"alert_on":       r.AlertOn,
-		}
-
-		if ci, ok := containerByID[r.ContainerID]; ok {
-			eventData["update_command"] = s.GenerateUpdateCommand(ci, r.LatestTag, r.LatestDigest)
-			if cmd := s.GenerateRollbackCommand(ci, u); cmd != "" {
-				eventData["rollback_command"] = cmd
-			}
-		}
-
-		s.emitEvent(event.UpdateDetected, eventData)
+		detected = append(detected, persisted{index: i, stored: u})
 	}
+	updatesFound := len(detected)
 
 	// Enrichment pipeline, as far as the edition opens it: a CVE pass on every container,
 	// then changelog and risk on those with an update.
-	if targets := enrichmentTargets(containers, results); len(targets) > 0 {
+	targets := enrichmentTargets(containers, results)
+	if len(targets) > 0 {
 		s.logger.Info("starting enrichment pipeline", "containers", len(targets), "updates", updatesFound)
 		if err := s.enricher.Enrich(ctx, targets); err != nil {
 			s.logger.Warn("update enrichment failed", "error", err)
@@ -527,13 +554,21 @@ func (s *Service) runScan(ctx context.Context) {
 	// Emit a recovery event for each so listening consumers (alert engine) can
 	// resolve the matching active alert.
 	// Only the hosts this scan covered are cleaned, so an absent host keeps its entries.
-	staleUpdates, err := s.store.ListStaleImageUpdates(ctx, scanID, coveredHosts, scannedNames)
-	if err != nil {
-		s.logger.Warn("update scan: list stale updates", "error", err)
-	} else if deleted, err := s.store.DeleteStaleImageUpdates(ctx, scanID, coveredHosts, scannedNames); err != nil {
-		s.logger.Warn("update scan: cleanup stale updates", "error", err)
-	} else if deleted > 0 {
-		s.logger.Info("update scan: removed stale updates", "deleted", deleted)
+	var staleUpdates []StaleImageUpdate
+	for _, host := range coveredHosts {
+		// A name read on another host also cleans the entry of a container stopped on this one.
+		names := slices.DeleteFunc(slices.Clone(scannedNames), func(name string) bool { return failed[hostName{host, name}] })
+		stale, err := s.store.ListStaleImageUpdates(ctx, scanID, []string{host}, names)
+		if err != nil {
+			s.logger.Warn("update scan: list stale updates", "agent_id", host, "error", err)
+			continue
+		}
+		staleUpdates = append(staleUpdates, stale...)
+		if deleted, err := s.store.DeleteStaleImageUpdates(ctx, scanID, []string{host}, names); err != nil {
+			s.logger.Warn("update scan: cleanup stale updates", "agent_id", host, "error", err)
+		} else if deleted > 0 {
+			s.logger.Info("update scan: removed stale updates", "agent_id", host, "deleted", deleted)
+		}
 	}
 
 	// Same for the findings whose container is gone entirely: matching on the
@@ -558,16 +593,13 @@ func (s *Service) runScan(ctx context.Context) {
 	}
 
 	for _, su := range staleUpdates {
-		agentID := su.AgentID
-		if agentID == "" {
-			agentID = containerByID[su.ContainerID].AgentID
-		}
+		agentID := uid.Agent(su.AgentID)
 		containerUID := su.ContainerUID
 		if containerUID == "" {
-			containerUID = containerByID[su.ContainerID].UID
+			containerUID = containerByID[uid.Container(agentID, su.ContainerID)].UID
 		}
 		if containerUID == "" {
-			containerUID = uid.Container(uid.Agent(agentID), su.ContainerID)
+			containerUID = uid.Container(agentID, su.ContainerID)
 		}
 		s.emitEvent(event.UpdateResolved, map[string]interface{}{
 			"container_id":   su.ContainerID,
@@ -577,18 +609,105 @@ func (s *Service) runScan(ctx context.Context) {
 		})
 	}
 
+	for _, d := range detected {
+		r := targets[d.index]
+		eventData := map[string]interface{}{
+			"container_id":   r.ContainerID,
+			"container_uid":  r.ContainerUID,
+			"container_name": r.ContainerName,
+			"agent_id":       r.AgentID,
+			"image":          r.Image,
+			"current_tag":    r.CurrentTag,
+			"latest_tag":     r.LatestTag,
+			"update_type":    string(r.UpdateType),
+			"risk_score":     r.RiskScore,
+			"alert_on":       r.AlertOn,
+		}
+		if r.MajorTag != "" {
+			eventData["major_tag"] = r.MajorTag
+		}
+
+		if ci, ok := containerByID[uid.Container(r.AgentID, r.ContainerID)]; ok {
+			eventData["update_command"] = s.GenerateUpdateCommand(ci, r.LatestTag, r.LatestDigest)
+			if cmd := s.GenerateRollbackCommand(ci, d.stored); cmd != "" {
+				eventData["rollback_command"] = cmd
+			}
+		}
+
+		s.emitEvent(event.UpdateDetected, eventData)
+	}
+
 	s.completeScan(ctx, scanRecord, ScanStatusCompleted, len(containers), updatesFound, len(scanErrors))
 }
 
-// enrichmentTargets returns the scan results, followed by the running image of every container they do not cover.
+// scanScore rates the urgency of an update by its type, raised when support for the running version has ended or ends soon.
+func (s *Service) scanScore(r UpdateResult) int {
+	score := BaseRiskScore(r.UpdateType)
+	if s.eolTables == nil {
+		return score
+	}
+	repo, _, _ := ParseImageRef(r.Image)
+	switch eol.EvaluateImage(repo, r.CurrentTag, s.eolTables.Current(), time.Now()).State {
+	case eol.StateEnded:
+		return max(score, 85)
+	case eol.StateEndingSoon:
+		return max(score, 65)
+	}
+	return score
+}
+
+// ImageSupport is the support state of the release line one running container's image names.
+type ImageSupport struct {
+	ContainerID   string      `json:"container_id"`
+	ContainerName string      `json:"container_name"`
+	AgentID       string      `json:"agent_id"`
+	Image         string      `json:"image"`
+	Support       eol.Support `json:"support"`
+}
+
+// ListImageSupport returns the support state of every running image the support table tracks, whether or not an update is pending.
+func (s *Service) ListImageSupport(ctx context.Context) ([]ImageSupport, error) {
+	out := []ImageSupport{}
+	if s.eolTables == nil {
+		return out, nil
+	}
+	containers, err := s.containers.ListContainerInfos(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list containers: %w", err)
+	}
+	table, today := s.eolTables.Current(), time.Now()
+	for _, c := range containers {
+		if c.LocallyBuilt {
+			continue
+		}
+		repo, tag, _ := ParseImageRef(c.Image)
+		support := eol.EvaluateImage(repo, tag, table, today)
+		if support.State == eol.StateUntracked {
+			continue
+		}
+		out = append(out, ImageSupport{
+			ContainerID:   c.ExternalID,
+			ContainerName: c.Name,
+			AgentID:       uid.Agent(c.AgentID),
+			Image:         c.Image,
+			Support:       support,
+		})
+	}
+	slices.SortFunc(out, func(a, b ImageSupport) int {
+		return cmp.Or(strings.Compare(a.ContainerName, b.ContainerName), strings.Compare(a.AgentID, b.AgentID))
+	})
+	return out, nil
+}
+
+// enrichmentTargets returns the scan results in their order, followed by the running image of every container they do not cover.
 func enrichmentTargets(containers []ContainerInfo, results []UpdateResult) []UpdateResult {
 	covered := make(map[string]bool, len(results))
 	for _, r := range results {
-		covered[r.ContainerID] = true
+		covered[uid.Container(uid.Agent(r.AgentID), r.ContainerID)] = true
 	}
 	targets := append(make([]UpdateResult, 0, len(containers)), results...)
 	for _, c := range containers {
-		if !covered[c.ExternalID] {
+		if !covered[uid.Container(uid.Agent(c.AgentID), c.ExternalID)] {
 			targets = append(targets, runningImage(c))
 		}
 	}

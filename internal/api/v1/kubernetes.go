@@ -54,6 +54,7 @@ type KubernetesHandler struct {
 // entities whose reporting agent has no live stream.
 type agentLiveness interface {
 	IsConnected(agentID string) bool
+	RuntimeUnreachable(agentID string) bool
 }
 
 // NewKubernetesHandler creates a new KubernetesHandler. metrics may be nil when
@@ -95,9 +96,13 @@ func (h *KubernetesHandler) markLiveness(m map[string]interface{}, agentID strin
 	if h.sessions == nil || agentID == "" || agentID == uid.LocalAgent {
 		return
 	}
-	if !h.sessions.IsConnected(agentID) {
+	switch {
+	case !h.sessions.IsConnected(agentID):
 		m["stale"] = true
 		m["agent_offline"] = true
+	case h.sessions.RuntimeUnreachable(agentID):
+		m["stale"] = true
+		m["runtime_unreachable"] = true
 	}
 }
 
@@ -215,13 +220,17 @@ func (h *KubernetesHandler) HandleGetWorkload(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	pods, err := h.store.ListPods(r.Context(), agentID, []string{wl.Namespace}, kubernetes.PodFilters{Workload: id})
+	pods, err := h.store.ListPods(r.Context(), uid.Agent(agentID), []string{wl.Namespace}, kubernetes.PodFilters{Workload: id})
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "K8S_ERROR", "Failed to list workload pods")
 		return
 	}
 	podList := make([]map[string]interface{}, 0, len(pods))
 	for _, p := range pods {
+		// The store filter is a prefix match, which also returns the pods of web-api for web.
+		if p.WorkloadRef != id {
+			continue
+		}
 		pm := podToJSON(p)
 		h.markLiveness(pm, p.AgentID)
 		podList = append(podList, pm)

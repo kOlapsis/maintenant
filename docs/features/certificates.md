@@ -101,7 +101,9 @@ A host that answers normally but presents a certificate maintenant cannot valida
 
 The certificate is still collected in this state, so expiry monitoring keeps working on internal-PKI hosts even before you configure the CA.
 
-To tell "degraded" from "down" after a certificate is rejected, the endpoint probe only completes a TLS handshake to capture the chain. It never resends the HTTP request, so headers and URL secrets never reach a peer whose identity was not verified. A degraded result therefore carries no HTTP status: the application behind the certificate is never actually reached.
+After a certificate is rejected, the endpoint probe completes a TLS handshake to capture the chain, then sends the request once more without verifying the certificate and judges the answer against `expected-status`. A matching status is **degraded**. Any other status, or a request that fails, is a failed check: it counts towards the failure threshold and the endpoint goes **down** like any other, with the HTTP reason followed by the certificate reason. On this request a redirect is followed only on the same host; a redirect to another host is not followed and the endpoint stays degraded.
+
+An endpoint with custom headers, with credentials in its URL (`https://user:password@host`) or with a query string in its URL (`?token=...`) is not sent again: these never reach a peer whose identity was not verified. While its certificate is not trusted, such an endpoint is judged on its TLS answer only. It stays degraded whatever the application behind would answer, and its result carries no HTTP status. The path of the URL is sent on the unverified request.
 
 A host that is genuinely unreachable (timeout, DNS failure, connection refused) remains **down**.
 
@@ -159,7 +161,7 @@ The following fields are stored with each check in the certificate history:
 
 OCSP stapling is a **Personal** feature (Personal and Pro). The staple is read in every edition to keep the code path uniform, but persistence, API exposure, and `ocsp_revoked` alert emission are skipped on Community installs. The `ocsp_stapling` feature flag is exposed on `GET /api/v1/edition` so the frontend can render an upgrade teaser instead of an empty OCSP block.
 
-Certificates scanned by a remote agent carry no OCSP data: the agent reports the leaf certificate only.
+Certificates scanned by a remote agent carry no OCSP data: the agent reports the leaf certificate with its chain and hostname results, and does not read the staple.
 
 ---
 
@@ -230,7 +232,7 @@ Domains are comma-separated. Port defaults to `443` if omitted, and a scheme or 
 
 With `MAINTENANT_PROXY_LABELS=true`, the HTTPS hostname of the route retained for the container (see [Endpoints from reverse proxy labels](endpoints.md#endpoints-from-reverse-proxy-labels)) is added to `maintenant.tls.certificates` for you, merged with any value you already set. Sites served with `tls internal` are left out, since their certificate comes from Caddy's local CA. See [Reverse proxy labels](../guides/docker-labels.md#reverse-proxy-labels-traefik-caddy).
 
-On a host monitored by a [remote agent](multihost.md), the agent scans the labelled domains every 60 seconds and reports the leaf certificate only. Expiry alerts work as usual, but the chain, hostname and OCSP checks do not run for those monitors.
+On a host monitored by a [remote agent](multihost.md), the agent scans the labelled domains every 60 seconds and checks the chain and the hostname itself, then reports the leaf certificate with both results. The agent uses its own trust store: an internal certificate signed by a private CA is reported as an invalid chain unless that CA is given to the agent through `MAINTENANT_CA_CERT`, as for the server. Expiry, chain and hostname alerts work as usual; only OCSP is not checked for those monitors. An agent too old to report these results sends none, and the server then treats the chain and the hostname as valid.
 
 ---
 

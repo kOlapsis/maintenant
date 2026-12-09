@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -44,6 +45,7 @@ var (
 	ErrLimitReached      = errors.New("heartbeat limit reached")
 	ErrInvalidInput      = errors.New("invalid input")
 	ErrInvalidExitCode   = errors.New("invalid exit code")
+	ErrStateConflict     = errors.New("heartbeat state kept changing")
 )
 
 // Deps holds all dependencies for the heartbeat Service.
@@ -54,7 +56,7 @@ type Deps struct {
 	EventCallback  EventCallback  // optional — nil-safe
 	AlertCallback  AlertCallback  // optional — nil-safe
 	BaseURL        string         // optional
-	StartedAt      time.Time      // optional — zero means now
+	StartedAt      time.Time      // optional — zero disables the startup grace
 }
 
 // Service orchestrates heartbeat monitoring logic.
@@ -66,6 +68,8 @@ type Service struct {
 	licenseChecker LicenseChecker
 	baseURL        string
 	startedAt      time.Time
+	createMu       sync.Mutex
+	running        sync.WaitGroup
 }
 
 // NewService creates a new heartbeat service with all dependencies.
@@ -80,10 +84,6 @@ func NewService(d Deps) *Service {
 	if lc == nil {
 		lc = DefaultLicenseChecker{}
 	}
-	startedAt := d.StartedAt
-	if startedAt.IsZero() {
-		startedAt = time.Now()
-	}
 	return &Service{
 		store:          d.Store,
 		logger:         d.Logger,
@@ -91,7 +91,7 @@ func NewService(d Deps) *Service {
 		onEvent:        d.EventCallback,
 		alertCallback:  d.AlertCallback,
 		baseURL:        d.BaseURL,
-		startedAt:      startedAt,
+		startedAt:      d.StartedAt,
 	}
 }
 
@@ -123,14 +123,6 @@ func (s *Service) CreateHeartbeat(ctx context.Context, input CreateHeartbeatInpu
 		return nil, fmt.Errorf("%w: %s", ErrInvalidInput, err.Error())
 	}
 
-	count, err := s.store.CountActiveHeartbeats(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("count heartbeats: %w", err)
-	}
-	if !s.licenseChecker.CanCreateHeartbeat(count) {
-		return nil, ErrLimitReached
-	}
-
 	h := &Heartbeat{
 		ID:              uid.New(),
 		PingToken:       token,
@@ -141,9 +133,9 @@ func (s *Service) CreateHeartbeat(ctx context.Context, input CreateHeartbeatInpu
 		GraceSeconds:    input.GraceSeconds,
 	}
 
-	id, err := s.store.CreateHeartbeat(ctx, h)
+	id, err := s.createWithinLimit(ctx, h)
 	if err != nil {
-		return nil, fmt.Errorf("create heartbeat: %w", err)
+		return nil, err
 	}
 
 	created, err := s.store.GetHeartbeatByID(ctx, id)
@@ -158,6 +150,23 @@ func (s *Service) CreateHeartbeat(ctx context.Context, input CreateHeartbeatInpu
 	})
 
 	return created, nil
+}
+
+func (s *Service) createWithinLimit(ctx context.Context, h *Heartbeat) (string, error) {
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	count, err := s.store.CountActiveHeartbeats(ctx)
+	if err != nil {
+		return "", fmt.Errorf("count heartbeats: %w", err)
+	}
+	if !s.licenseChecker.CanCreateHeartbeat(count) {
+		return "", ErrLimitReached
+	}
+	id, err := s.store.CreateHeartbeat(ctx, h)
+	if err != nil {
+		return "", fmt.Errorf("create heartbeat: %w", err)
+	}
+	return id, nil
 }
 
 // GetHeartbeatByPingToken returns the heartbeat a ping token belongs to, or nil when no heartbeat has it.
@@ -261,13 +270,17 @@ func (s *Service) DeleteHeartbeat(ctx context.Context, id string) error {
 
 // --- Ping Processing ---
 
+const pingTimeout = 5 * time.Second
+
 func (s *Service) ProcessPing(ctx context.Context, token string, sourceIP, httpMethod string, payload *string, agentID *string) (*Heartbeat, error) {
 	h, _, err := s.RecordPing(ctx, token, sourceIP, httpMethod, payload, agentID)
 	return h, err
 }
 
-// RecordPing processes a success ping and returns the id of the stored ping, empty when the ping row could not be written.
+// RecordPing processes a success ping and returns the id of the stored ping.
 func (s *Service) RecordPing(ctx context.Context, token string, sourceIP, httpMethod string, payload *string, agentID *string) (*Heartbeat, string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pingTimeout)
+	defer cancel()
 	h, err := s.store.GetHeartbeatByPingToken(ctx, token)
 	if err != nil {
 		return nil, "", err
@@ -279,10 +292,46 @@ func (s *Service) RecordPing(ctx context.Context, token string, sourceIP, httpMe
 	s.logger.Debug("heartbeat: ping received", "heartbeat_id", h.ID, "source_ip", sourceIP)
 
 	now := time.Now()
-	previousStatus := h.Status
+
+	storedPayload := s.filterPayload(payload)
+
+	// State transition
+	newStatus := StatusUp
+	var runDuration *int64
+	var alertState AlertState
+	var recovering bool
+	var before Heartbeat
+	h, previousStatus, _, err := s.commitState(ctx, h, func(h *Heartbeat) (HeartbeatStatus, AlertState, bool) {
+		before = *h
+		deadline := now.Add(time.Duration(h.IntervalSeconds+h.GraceSeconds) * time.Second)
+		h.LastPingAt = &now
+		h.NextDeadlineAt = &deadline
+		h.ConsecutiveSuccesses++
+		h.ConsecutiveFailures = 0
+
+		// Handle started → up (completion ping)
+		runDuration = nil
+		if h.Status == StatusStarted && h.CurrentRunStartedAt != nil {
+			d := now.Sub(*h.CurrentRunStartedAt).Milliseconds()
+			runDuration = &d
+			h.LastDurationMs = &d
+			h.CurrentRunStartedAt = nil
+		}
+
+		// Recover from a missed deadline or from an alerting state left
+		// by a start/finish pair (down -> start -> finish never crosses StatusDown here).
+		alertState = h.AlertState
+		recovering = h.Status == StatusDown || h.AlertState == AlertAlerting
+		if recovering {
+			alertState = AlertNormal
+		}
+		return newStatus, alertState, true
+	})
+	if err != nil {
+		return nil, "", err
+	}
 
 	// Record ping
-	storedPayload := s.filterPayload(payload)
 	ping := &HeartbeatPing{
 		HeartbeatID: h.ID,
 		PingType:    PingSuccess,
@@ -293,28 +342,15 @@ func (s *Service) RecordPing(ctx context.Context, token string, sourceIP, httpMe
 	}
 	pingID, err := s.store.InsertPing(ctx, ping)
 	if err != nil {
+		s.revertPing(ctx, h, newStatus, alertState, now, before)
 		return nil, "", fmt.Errorf("insert ping: %w", err)
 	}
 
-	// State transition
-	newStatus := StatusUp
-	deadline := now.Add(time.Duration(h.IntervalSeconds+h.GraceSeconds) * time.Second)
-	h.LastPingAt = &now
-	h.NextDeadlineAt = &deadline
-	h.ConsecutiveSuccesses++
-	h.ConsecutiveFailures = 0
-
-	// Handle started → up (completion ping)
-	if previousStatus == StatusStarted && h.CurrentRunStartedAt != nil {
-		durationMs := now.Sub(*h.CurrentRunStartedAt).Milliseconds()
-		h.LastDurationMs = &durationMs
-		h.CurrentRunStartedAt = nil
-		s.logger.Debug("heartbeat: execution completed", "heartbeat_id", h.ID, "duration_ms", durationMs)
-
-		// Complete current execution
+	if runDuration != nil {
+		s.logger.Debug("heartbeat: execution completed", "heartbeat_id", h.ID, "duration_ms", *runDuration)
 		exec, err := s.store.GetCurrentExecution(ctx, h.ID)
 		if err == nil && exec != nil {
-			if err := s.store.UpdateExecution(ctx, exec.ID, &now, &durationMs, nil, OutcomeSuccess, storedPayload); err != nil {
+			if err := s.store.UpdateExecution(ctx, exec.ID, &now, runDuration, nil, OutcomeSuccess, storedPayload); err != nil {
 				s.logger.Error("update execution", "execution_id", exec.ID, "error", err)
 			}
 		}
@@ -330,30 +366,12 @@ func (s *Service) RecordPing(ctx context.Context, token string, sourceIP, httpMe
 			s.logger.Error("insert execution", "heartbeat_id", h.ID, "error", err)
 		}
 	}
-
-	// Update state. Recover from a missed deadline or from an alerting state left
-	// by a start/finish pair (down -> start -> finish never crosses StatusDown here).
-	alertState := h.AlertState
-	recovering := previousStatus == StatusDown || h.AlertState == AlertAlerting
-	if recovering {
-		alertState = AlertNormal
-	}
-
-	if err := s.store.UpdateHeartbeatState(ctx, h.ID, newStatus, alertState,
-		h.LastPingAt, h.NextDeadlineAt, h.CurrentRunStartedAt,
-		h.LastExitCode, h.LastDurationMs,
-		h.ConsecutiveFailures, h.ConsecutiveSuccesses); err != nil {
-		return nil, "", fmt.Errorf("update heartbeat state: %w", err)
-	}
 	s.endPause(ctx, h.ID, previousStatus, now)
 
 	// Emit events
-	s.emitEvent(event.HeartbeatPingReceived, map[string]interface{}{
-		"heartbeat_id": h.ID,
-		"ping_type":    string(PingSuccess),
-		"status":       string(newStatus),
-		"agent_id":     agentID,
-	})
+	payloadOut := pingReceivedPayload(h, PingSuccess, newStatus)
+	payloadOut["agent_id"] = agentID
+	s.emitEvent(event.HeartbeatPingReceived, payloadOut)
 
 	if newStatus != previousStatus {
 		s.emitEvent(event.HeartbeatStatusChanged, map[string]interface{}{
@@ -384,7 +402,24 @@ func (s *Service) RecordPing(ctx context.Context, token string, sourceIP, httpMe
 	return h, pingID, nil
 }
 
+// revertPing restores the state a success ping committed when its ping row could not be stored, unless something changed it since.
+func (s *Service) revertPing(ctx context.Context, h *Heartbeat, status HeartbeatStatus, alertState AlertState, pingAt time.Time, before Heartbeat) {
+	h.Status, h.AlertState = status, alertState
+	_, _, _, err := s.commitState(ctx, h, func(h *Heartbeat) (HeartbeatStatus, AlertState, bool) {
+		if h.Status != status || h.LastPingAt == nil || !h.LastPingAt.Equal(pingAt) {
+			return "", "", false
+		}
+		*h = before
+		return before.Status, before.AlertState, true
+	})
+	if err != nil {
+		s.logger.Error("revert heartbeat state", "heartbeat_id", h.ID, "error", err)
+	}
+}
+
 func (s *Service) ProcessStartPing(ctx context.Context, token string, sourceIP, httpMethod string) (*Heartbeat, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pingTimeout)
+	defer cancel()
 	h, err := s.store.GetHeartbeatByPingToken(ctx, token)
 	if err != nil {
 		return nil, err
@@ -409,6 +444,18 @@ func (s *Service) ProcessStartPing(ctx context.Context, token string, sourceIP, 
 		return nil, fmt.Errorf("insert start ping: %w", err)
 	}
 
+	// Update state
+	newStatus := StatusStarted
+	h, previousStatus, _, err := s.commitState(ctx, h, func(h *Heartbeat) (HeartbeatStatus, AlertState, bool) {
+		deadline := now.Add(time.Duration(h.IntervalSeconds+h.GraceSeconds) * time.Second)
+		h.NextDeadlineAt = &deadline
+		h.CurrentRunStartedAt = &now
+		return newStatus, h.AlertState, true
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	// Close any in-progress execution as timeout
 	currentExec, err := s.store.GetCurrentExecution(ctx, h.ID)
 	if err == nil && currentExec != nil {
@@ -427,26 +474,10 @@ func (s *Service) ProcessStartPing(ctx context.Context, token string, sourceIP, 
 	if _, err := s.store.InsertExecution(ctx, exec); err != nil {
 		s.logger.Error("insert start execution", "heartbeat_id", h.ID, "error", err)
 	}
-
-	// Update state
-	newStatus := StatusStarted
-	deadline := now.Add(time.Duration(h.IntervalSeconds+h.GraceSeconds) * time.Second)
-	previousStatus := h.Status
-
-	if err := s.store.UpdateHeartbeatState(ctx, h.ID, newStatus, h.AlertState,
-		h.LastPingAt, &deadline, &now,
-		h.LastExitCode, h.LastDurationMs,
-		h.ConsecutiveFailures, h.ConsecutiveSuccesses); err != nil {
-		return nil, fmt.Errorf("update heartbeat state: %w", err)
-	}
 	s.endPause(ctx, h.ID, previousStatus, now)
 
 	// Emit events
-	s.emitEvent(event.HeartbeatPingReceived, map[string]interface{}{
-		"heartbeat_id": h.ID,
-		"ping_type":    string(PingStart),
-		"status":       string(newStatus),
-	})
+	s.emitEvent(event.HeartbeatPingReceived, pingReceivedPayload(h, PingStart, newStatus))
 
 	if newStatus != previousStatus {
 		s.emitEvent(event.HeartbeatStatusChanged, map[string]interface{}{
@@ -457,8 +488,6 @@ func (s *Service) ProcessStartPing(ctx context.Context, token string, sourceIP, 
 	}
 
 	h.Status = newStatus
-	h.CurrentRunStartedAt = &now
-	h.NextDeadlineAt = &deadline
 	return h, nil
 }
 
@@ -466,6 +495,8 @@ func (s *Service) ProcessExitCodePing(ctx context.Context, token string, exitCod
 	if exitCode < 0 || exitCode > 255 {
 		return nil, ErrInvalidExitCode
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pingTimeout)
+	defer cancel()
 
 	h, err := s.store.GetHeartbeatByPingToken(ctx, token)
 	if err != nil {
@@ -478,7 +509,6 @@ func (s *Service) ProcessExitCodePing(ctx context.Context, token string, exitCod
 	s.logger.Debug("heartbeat: exit code ping received", "heartbeat_id", h.ID, "exit_code", exitCode)
 
 	now := time.Now()
-	previousStatus := h.Status
 
 	// Record ping
 	storedPayload := s.filterPayload(payload)
@@ -495,37 +525,48 @@ func (s *Service) ProcessExitCodePing(ctx context.Context, token string, exitCod
 		return nil, fmt.Errorf("insert exit code ping: %w", err)
 	}
 
-	// Reset deadline (job did run)
 	newStatus := StatusUp
-	deadline := now.Add(time.Duration(h.IntervalSeconds+h.GraceSeconds) * time.Second)
-	h.LastPingAt = &now
-	h.NextDeadlineAt = &deadline
-	h.LastExitCode = &exitCode
-
-	// Handle started → up (completion)
 	var durationMs *int64
-	if previousStatus == StatusStarted && h.CurrentRunStartedAt != nil {
-		d := now.Sub(*h.CurrentRunStartedAt).Milliseconds()
-		durationMs = &d
-		h.LastDurationMs = &d
-		h.CurrentRunStartedAt = nil
-	}
-
-	// Determine outcome and alert state
 	var outcome ExecutionOutcome
-	alertState := h.AlertState
-	if exitCode == 0 {
-		outcome = OutcomeSuccess
-		h.ConsecutiveSuccesses++
-		h.ConsecutiveFailures = 0
-		if alertState == AlertAlerting {
-			alertState = AlertNormal
+	var alertState AlertState
+	var recovering bool
+	h, previousStatus, _, err := s.commitState(ctx, h, func(h *Heartbeat) (HeartbeatStatus, AlertState, bool) {
+		// Reset deadline (job did run)
+		deadline := now.Add(time.Duration(h.IntervalSeconds+h.GraceSeconds) * time.Second)
+		h.LastPingAt = &now
+		h.NextDeadlineAt = &deadline
+		h.LastExitCode = &exitCode
+
+		// Handle started → up (completion)
+		durationMs = nil
+		if h.Status == StatusStarted && h.CurrentRunStartedAt != nil {
+			d := now.Sub(*h.CurrentRunStartedAt).Milliseconds()
+			durationMs = &d
+			h.LastDurationMs = &d
+			h.CurrentRunStartedAt = nil
 		}
-	} else {
-		outcome = OutcomeFailure
-		h.ConsecutiveFailures++
-		h.ConsecutiveSuccesses = 0
-		alertState = AlertAlerting
+
+		// Determine outcome and alert state
+		alertState = h.AlertState
+		recovering = false
+		if exitCode == 0 {
+			outcome = OutcomeSuccess
+			h.ConsecutiveSuccesses++
+			h.ConsecutiveFailures = 0
+			if alertState == AlertAlerting {
+				alertState = AlertNormal
+			}
+			recovering = h.Status == StatusDown || h.AlertState == AlertAlerting
+		} else {
+			outcome = OutcomeFailure
+			h.ConsecutiveFailures++
+			h.ConsecutiveSuccesses = 0
+			alertState = AlertAlerting
+		}
+		return newStatus, alertState, true
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	// Update or create execution record
@@ -547,23 +588,12 @@ func (s *Service) ProcessExitCodePing(ctx context.Context, token string, exitCod
 			s.logger.Error("insert execution", "heartbeat_id", h.ID, "error", err)
 		}
 	}
-
-	// Update state
-	if err := s.store.UpdateHeartbeatState(ctx, h.ID, newStatus, alertState,
-		h.LastPingAt, h.NextDeadlineAt, h.CurrentRunStartedAt,
-		h.LastExitCode, h.LastDurationMs,
-		h.ConsecutiveFailures, h.ConsecutiveSuccesses); err != nil {
-		return nil, fmt.Errorf("update heartbeat state: %w", err)
-	}
 	s.endPause(ctx, h.ID, previousStatus, now)
 
 	// Emit events
-	s.emitEvent(event.HeartbeatPingReceived, map[string]interface{}{
-		"heartbeat_id": h.ID,
-		"ping_type":    string(PingExitCode),
-		"exit_code":    exitCode,
-		"status":       string(newStatus),
-	})
+	payloadOut := pingReceivedPayload(h, PingExitCode, newStatus)
+	payloadOut["exit_code"] = exitCode
+	s.emitEvent(event.HeartbeatPingReceived, payloadOut)
 
 	if newStatus != previousStatus {
 		s.emitEvent(event.HeartbeatStatusChanged, map[string]interface{}{
@@ -590,7 +620,7 @@ func (s *Service) ProcessExitCodePing(ctx context.Context, token string, exitCod
 				"message":      fmt.Sprintf("exit code %d", exitCode),
 			})
 		}
-	} else if previousStatus == StatusDown || h.AlertState == AlertAlerting {
+	} else if recovering {
 		s.emitEvent(event.HeartbeatRecovery, map[string]interface{}{
 			"heartbeat_id": h.ID,
 			"name":         h.Name,
@@ -614,7 +644,7 @@ func (s *Service) ProcessExitCodePing(ctx context.Context, token string, exitCod
 const StartupGrace = 2 * time.Minute
 
 func (s *Service) withinStartupGrace(now time.Time, deadline *time.Time) bool {
-	if deadline == nil {
+	if deadline == nil || s.startedAt.IsZero() {
 		return false
 	}
 	graceEnd := s.startedAt.Add(StartupGrace)
@@ -622,7 +652,12 @@ func (s *Service) withinStartupGrace(now time.Time, deadline *time.Time) bool {
 }
 
 func (s *Service) StartDeadlineChecker(ctx context.Context) {
-	go func() {
+	if n, err := s.store.PostponeOverdueDeadlines(ctx, time.Now()); err != nil {
+		s.logger.Error("postpone deadlines passed while stopped", "error", err)
+	} else if n > 0 {
+		s.logger.Info("heartbeat: deadlines passed while stopped postponed", "count", n)
+	}
+	s.running.Go(func() {
 		s.logger.Info("heartbeat: deadline checker started")
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
@@ -636,7 +671,12 @@ func (s *Service) StartDeadlineChecker(ctx context.Context) {
 				s.checkDeadlines(ctx)
 			}
 		}
-	}()
+	})
+}
+
+// Wait blocks until the deadline checker has returned, which follows the end of its context.
+func (s *Service) Wait() {
+	s.running.Wait()
 }
 
 func (s *Service) checkDeadlines(ctx context.Context) {
@@ -654,25 +694,28 @@ func (s *Service) checkDeadlines(ctx context.Context) {
 			continue
 		}
 
-		previousStatus := h.Status
+		h, previousStatus, applied, err := s.commitState(ctx, h, func(h *Heartbeat) (HeartbeatStatus, AlertState, bool) {
+			if !isOverdue(h, now) {
+				return "", "", false
+			}
+			h.ConsecutiveFailures++
+			h.ConsecutiveSuccesses = 0
+			return StatusDown, AlertAlerting, true
+		})
+		if err != nil {
+			s.logger.Error("update overdue heartbeat", "heartbeat_id", h.ID, "error", err)
+			continue
+		}
+		if !applied {
+			continue
+		}
 
 		alertMsg := "Heartbeat missed deadline"
 		if previousStatus == StatusStarted {
 			alertMsg = "Job started but never finished"
 		}
-
 		h.Status = StatusDown
 		h.AlertState = AlertAlerting
-		h.ConsecutiveFailures++
-		h.ConsecutiveSuccesses = 0
-
-		if err := s.store.UpdateHeartbeatState(ctx, h.ID, StatusDown, AlertAlerting,
-			h.LastPingAt, h.NextDeadlineAt, h.CurrentRunStartedAt,
-			h.LastExitCode, h.LastDurationMs,
-			h.ConsecutiveFailures, h.ConsecutiveSuccesses); err != nil {
-			s.logger.Error("update overdue heartbeat", "heartbeat_id", h.ID, "error", err)
-			continue
-		}
 
 		// Mark in-progress execution as timeout
 		if previousStatus == StatusStarted {
@@ -713,6 +756,68 @@ func (s *Service) checkDeadlines(ctx context.Context) {
 	}
 
 	s.logger.Debug("heartbeat: deadline check completed", "overdue_count", len(overdue))
+}
+
+func isOverdue(h *Heartbeat, now time.Time) bool {
+	return (h.Status == StatusUp || h.Status == StatusStarted) && h.NextDeadlineAt != nil && h.NextDeadlineAt.Before(now)
+}
+
+const maxStateAttempts = 5
+
+// commitState applies compute to h and writes the result only if the row still holds the status and deadline h was
+// read with; when a concurrent write got there first it re-reads the row and computes again. compute reports false to
+// give up on the fresh row. It returns the row it wrote (or last read), the status that row had before, and whether it wrote.
+func (s *Service) commitState(ctx context.Context, h *Heartbeat,
+	compute func(h *Heartbeat) (HeartbeatStatus, AlertState, bool)) (*Heartbeat, HeartbeatStatus, bool, error) {
+	for attempt := 1; ; attempt++ {
+		fromStatus, fromDeadline := h.Status, h.NextDeadlineAt
+		status, alertState, ok := compute(h)
+		if !ok {
+			return h, fromStatus, false, nil
+		}
+		won, err := s.store.TransitionHeartbeatState(ctx, h.ID, fromStatus, fromDeadline, status, alertState,
+			h.LastPingAt, h.NextDeadlineAt, h.CurrentRunStartedAt,
+			h.LastExitCode, h.LastDurationMs,
+			h.ConsecutiveFailures, h.ConsecutiveSuccesses)
+		if err != nil {
+			return h, fromStatus, false, fmt.Errorf("update heartbeat state: %w", err)
+		}
+		if won {
+			return h, fromStatus, true, nil
+		}
+		if attempt == maxStateAttempts {
+			return h, fromStatus, false, fmt.Errorf("update heartbeat state: %w", ErrStateConflict)
+		}
+		fresh, err := s.store.GetHeartbeatByID(ctx, h.ID)
+		if err != nil {
+			return h, fromStatus, false, err
+		}
+		if fresh == nil {
+			return h, fromStatus, false, ErrHeartbeatNotFound
+		}
+		h = fresh
+	}
+}
+
+func pingReceivedPayload(h *Heartbeat, pingType PingType, status HeartbeatStatus) map[string]interface{} {
+	p := map[string]interface{}{
+		"heartbeat_id": h.ID,
+		"ping_type":    string(pingType),
+		"status":       string(status),
+	}
+	if h.LastPingAt != nil {
+		p["last_ping_at"] = h.LastPingAt
+	}
+	if h.NextDeadlineAt != nil {
+		p["next_deadline_at"] = h.NextDeadlineAt
+	}
+	if h.LastDurationMs != nil {
+		p["last_duration_ms"] = h.LastDurationMs
+	}
+	if h.LastExitCode != nil {
+		p["last_exit_code"] = h.LastExitCode
+	}
+	return p
 }
 
 // --- Pause / Resume ---

@@ -17,10 +17,7 @@ import (
 // EventMeta is the observation time and the replay flag of an agent event.
 type EventMeta = agentevent.Meta
 
-const (
-	maxClockSkew      = 60 * time.Second
-	maxObservationAge = 24 * time.Hour
-)
+const maxObservationAge = 24 * time.Hour
 
 // ContainerHandler processes a container event from a remote agent.
 type ContainerHandler interface {
@@ -72,6 +69,12 @@ type KubernetesTopologyHandler interface {
 	HandleAgentEvent(ctx context.Context, agentID string, ev *agentpb.KubernetesTopology) error
 }
 
+// ContainerFollower applies the current state of an agent's containers to the monitors declared on them.
+type ContainerFollower interface {
+	HandleAgentContainerState(ctx context.Context, agentID string, ev *agentpb.ContainerEvent)
+	RetireAgentContainers(ctx context.Context, agentID string, live map[string]struct{})
+}
+
 // LabelSyncFunc provisions label-discovered endpoint/cert monitors for a remote
 // agent's container. Invoked for every container event so monitors track label
 // changes: created on first sight, deprovisioned when a label is removed. The
@@ -94,6 +97,8 @@ type DispatchDeps struct {
 	// LabelSync, if set, provisions endpoint/cert monitors from a container's
 	// labels after each container event. Optional (nil = no label discovery).
 	LabelSync LabelSyncFunc
+
+	ContainerFollower ContainerFollower
 }
 
 // Dispatcher routes AgentEvents to the appropriate domain handler.
@@ -136,12 +141,12 @@ func eventMeta(evt *agentpb.AgentEvent, now time.Time) (EventMeta, error) {
 
 	observed := ts.AsTime()
 	if observed.After(now.Add(maxClockSkew)) {
-		return meta, fmt.Errorf("observed_at %s is more than %s ahead of the server clock",
-			observed.Format(time.RFC3339Nano), maxClockSkew)
+		return meta, fmt.Errorf("%w: observed_at %s is more than %s ahead of the server clock",
+			agentevent.ErrInvalid, observed.Format(time.RFC3339Nano), maxClockSkew)
 	}
 	if observed.Before(now.Add(-maxObservationAge)) {
-		return meta, fmt.Errorf("observed_at %s is older than the %s retention window",
-			observed.Format(time.RFC3339Nano), maxObservationAge)
+		return meta, fmt.Errorf("%w: observed_at %s is older than the %s retention window",
+			agentevent.ErrInvalid, observed.Format(time.RFC3339Nano), maxObservationAge)
 	}
 
 	meta.ObservedAt = observed
@@ -157,7 +162,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, agentID string, evt *agentpb.
 	// compromised agent forge or wipe data for any other host. Reject a
 	// mismatch outright; the authenticated agentID is the only source of truth.
 	if claimed := evt.GetAgentId(); claimed != "" && claimed != agentID {
-		return fmt.Errorf("dispatch: event agent_id %q does not match authenticated agent %q", claimed, agentID)
+		return fmt.Errorf("%w: event agent_id %q does not match authenticated agent %q", agentevent.ErrInvalid, claimed, agentID)
 	}
 
 	meta, err := eventMeta(evt, time.Now())
@@ -280,6 +285,9 @@ func (d *Dispatcher) dispatchContainer(ctx context.Context, agentID string, ev *
 		}
 		d.deps.LabelSync(ctx, agentID, ev.GetName(), ev.GetContainerId(), labels)
 	}
+	if d.deps.ContainerFollower != nil && !meta.Replayed {
+		d.deps.ContainerFollower.HandleAgentContainerState(ctx, agentID, ev)
+	}
 	return nil
 }
 
@@ -293,6 +301,14 @@ func (d *Dispatcher) dispatchInventory(ctx context.Context, agentID string, ev *
 		for _, c := range ev.GetContainers() {
 			d.deps.LabelSync(ctx, agentID, c.GetName(), c.GetContainerId(), c.GetLabels())
 		}
+	}
+	if d.deps.ContainerFollower != nil && !meta.Replayed && (len(ev.GetContainers()) > 0 || ev.GetComplete()) {
+		live := make(map[string]struct{}, len(ev.GetContainers()))
+		for _, c := range ev.GetContainers() {
+			live[c.GetContainerId()] = struct{}{}
+			d.deps.ContainerFollower.HandleAgentContainerState(ctx, agentID, c)
+		}
+		d.deps.ContainerFollower.RetireAgentContainers(ctx, agentID, live)
 	}
 	return nil
 }

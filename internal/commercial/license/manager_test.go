@@ -125,11 +125,10 @@ func TestManager_ExpiredLicense(t *testing.T) {
 }
 
 func TestManager_UnknownKey_HTTP401(t *testing.T) {
-	pub, _ := generateTestKeyPair(t)
+	pub, priv := generateTestKeyPair(t)
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"message":"Invalid license key"}`))
+		writeSignedRefusal(t, w, priv, http.StatusUnauthorized, LicensePayload{Message: "Invalid license key"})
 	}
 
 	m := testManager(t, pub, handler)
@@ -141,11 +140,11 @@ func TestManager_UnknownKey_HTTP401(t *testing.T) {
 	assert.Equal(t, "Invalid license key", state.Message)
 }
 
-func TestManager_UnknownKey_HTTP401_NoBody(t *testing.T) {
-	pub, _ := generateTestKeyPair(t)
+func TestManager_UnknownKey_HTTP401_NoMessage(t *testing.T) {
+	pub, priv := generateTestKeyPair(t)
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
+		writeSignedRefusal(t, w, priv, http.StatusUnauthorized, LicensePayload{})
 	}
 
 	m := testManager(t, pub, handler)
@@ -158,11 +157,10 @@ func TestManager_UnknownKey_HTTP401_NoBody(t *testing.T) {
 }
 
 func TestManager_ExpiredKey_HTTP403(t *testing.T) {
-	pub, _ := generateTestKeyPair(t)
+	pub, priv := generateTestKeyPair(t)
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"status":"expired","message":"Your license has expired. Renew at https://maintenant.dev/pricing"}`))
+		writeSignedRefusal(t, w, priv, http.StatusForbidden, LicensePayload{Status: "expired", Message: "Your license has expired. Renew at https://maintenant.dev/pricing"})
 	}
 
 	m := testManager(t, pub, handler)
@@ -175,11 +173,10 @@ func TestManager_ExpiredKey_HTTP403(t *testing.T) {
 }
 
 func TestManager_CanceledKey_HTTP403(t *testing.T) {
-	pub, _ := generateTestKeyPair(t)
+	pub, priv := generateTestKeyPair(t)
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"status":"canceled","message":"Your subscription has been canceled."}`))
+		writeSignedRefusal(t, w, priv, http.StatusForbidden, LicensePayload{Status: "canceled", Message: "Your subscription has been canceled."})
 	}
 
 	m := testManager(t, pub, handler)
@@ -285,7 +282,7 @@ func TestManager_CacheLoadOnConstruction(t *testing.T) {
 		VerifiedAt: time.Now(),
 	}
 	signed := signPayload(t, priv, payload)
-	require.NoError(t, writeCache(dir, &signed))
+	require.NoError(t, writeCache(dir, &signed, time.Now()))
 
 	// Create manager with a server that's always down
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -671,8 +668,7 @@ func TestManager_HTTP401NotifiesTheTransition(t *testing.T) {
 	unauthorized := false
 	handler := func(w http.ResponseWriter, _ *http.Request) {
 		if unauthorized {
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"message": "unknown key"})
+			writeSignedRefusal(t, w, priv, http.StatusUnauthorized, LicensePayload{Message: "unknown key"})
 			return
 		}
 		signed := signPayload(t, priv, proPayload())
@@ -702,8 +698,7 @@ func TestManager_HTTP403NotifiesTheTransition(t *testing.T) {
 	forbidden := false
 	handler := func(w http.ResponseWriter, _ *http.Request) {
 		if forbidden {
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "revoked", "message": "refunded"})
+			writeSignedRefusal(t, w, priv, http.StatusForbidden, LicensePayload{Status: "revoked", Message: "refunded"})
 			return
 		}
 		signed := signPayload(t, priv, proPayload())
@@ -728,28 +723,21 @@ func TestManager_HTTP403NotifiesTheTransition(t *testing.T) {
 }
 
 func TestManager_NetworkDegradationBeyondSixtyDaysNotifies(t *testing.T) {
-	pub, priv := generateTestKeyPair(t)
+	pub, _ := generateTestKeyPair(t)
 
-	down := false
 	handler := func(w http.ResponseWriter, _ *http.Request) {
-		if down {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		payload := proPayload()
-		// Verified long enough ago that the next failure crosses the 60-day line.
-		payload.VerifiedAt = time.Now().Add(-61 * 24 * time.Hour)
-		signed := signPayload(t, priv, payload)
-		_ = json.NewEncoder(w).Encode(signed)
+		w.WriteHeader(http.StatusInternalServerError)
 	}
 
 	m := testManager(t, pub, handler)
 	seen := editionCallbackRecorder(t, m)
 
-	m.check(context.Background())
+	payload := proPayload()
+	// Verified long enough ago that the next failure crosses the 60-day line.
+	payload.VerifiedAt = time.Now().Add(-61 * 24 * time.Hour)
+	m.applyPayload(context.Background(), &payload)
 	require.Equal(t, extension.Pro, m.Edition())
 
-	down = true
 	m.check(context.Background())
 	require.Eventually(t, func() bool {
 		return len(seen()) == 1

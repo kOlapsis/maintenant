@@ -7,9 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/kolapsis/maintenant/internal/redact"
 )
 
 // Alert sources.
@@ -22,7 +25,58 @@ const (
 	SourceSecurity    = "security"
 	SourceAgent       = "agent"
 	SourceHost        = "host"
+	SourceUpdate      = "update"
+	SourceSwarm       = "swarm"
+	SourceKubernetes  = "kubernetes"
 )
+
+var sources = []string{
+	SourceContainer, SourceEndpoint, SourceHeartbeat, SourceCertificate, SourceResource, SourceUpdate,
+	SourceSecurity, SourceAgent, SourceHost, SourceSwarm, SourceKubernetes,
+}
+
+// IsSource reports whether s is one of the sources an alert can carry.
+func IsSource(s string) bool {
+	return slices.Contains(sources, s)
+}
+
+var scopeEntityTypes = []string{
+	"container", "endpoint", "heartbeat", "certificate", "agent",
+	"swarm_service", "swarm_node", "workload", "pod", "node",
+}
+
+var scopeEntityTypesWithoutID = []string{"infrastructure", "swarm_cluster"}
+
+func isScope(s string) bool {
+	entityType, id, found := strings.Cut(s, ":")
+	if slices.Contains(scopeEntityTypesWithoutID, entityType) {
+		return found && id == ""
+	}
+	return id != "" && slices.Contains(scopeEntityTypes, entityType)
+}
+
+// ValidateTriggerFilters checks that the comma-separated filters of a trigger can match an alert, accepting as is the sources and scopes the stored trigger, nil on creation, already holds.
+func ValidateTriggerFilters(severities, sourcesCSV, scopes string, stored *AlertTrigger) error {
+	if err := ValidateSeverityFilter(severities); err != nil {
+		return err
+	}
+	var storedSources, storedScopes string
+	if stored != nil {
+		storedSources, storedScopes = stored.FilterSources, stored.FilterScopes
+	}
+	for _, item := range splitCSV(sourcesCSV) {
+		if !IsSource(item) && !containsCSV(storedSources, item) {
+			return fmt.Errorf("field=filter_sources: %q is not a source (%s)", item, strings.Join(sources, ", "))
+		}
+	}
+	for _, item := range splitCSV(scopes) {
+		if !isScope(item) && !containsCSV(storedScopes, item) {
+			return fmt.Errorf("field=filter_scopes: %q is not entity_type:entity_id (entity types: %s; %s take no id, as in %q)",
+				item, strings.Join(scopeEntityTypes, ", "), strings.Join(scopeEntityTypesWithoutID, " and "), scopeEntityTypesWithoutID[0]+":")
+		}
+	}
+	return nil
+}
 
 // Security alert types.
 const (
@@ -44,6 +98,11 @@ const (
 	SeverityInfo     = "info"
 )
 
+// IsSeverity reports whether s is one of the severity levels the engine emits.
+func IsSeverity(s string) bool {
+	return s == SeverityCritical || s == SeverityWarning || s == SeverityInfo
+}
+
 // Delivery statuses.
 const (
 	DeliveryPending   = "pending"
@@ -52,12 +111,21 @@ const (
 	DeliverySuspended = "suspended"
 )
 
+// Notification event types, what a delivery tells its channel.
+const (
+	EventFired          = "fired"
+	EventSeverityRaised = "severity_raised"
+	EventReminder       = "reminder"
+	EventResolved       = "resolved"
+)
+
 // Event represents a unified alert event sent via Go channel from any monitoring service.
 type Event struct {
 	Source     string         // "container", "endpoint", "heartbeat", "certificate", "resource"
 	AlertType  string         // source-specific type
 	Severity   string         // "critical", "warning", "info"
 	IsRecover  bool           // true if this is a recovery event
+	Renotify   bool           // a reminder: refresh and notify a live alert again, even at the same severity
 	Message    string         // human-readable description
 	EntityType string         // "container", "endpoint", "heartbeat", "certificate"
 	EntityID   string         // UUID of the referenced entity in its source table
@@ -136,14 +204,17 @@ type AlertTrigger struct {
 
 // NotificationDelivery represents a delivery attempt record.
 type NotificationDelivery struct {
-	ID        string    `json:"id"`
-	AlertID   string    `json:"alert_id"`
-	ChannelID string    `json:"channel_id"`
-	Status    string    `json:"status"`
-	Attempts  int       `json:"attempts"`
-	LastError string    `json:"last_error,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID            string    `json:"id"`
+	AlertID       string    `json:"alert_id"`
+	ChannelID     string    `json:"channel_id"`
+	EventType     string    `json:"event_type"`
+	Status        string    `json:"status"`
+	Attempts      int       `json:"attempts"`
+	LastError     string    `json:"last_error,omitempty"`
+	NextAttemptAt time.Time `json:"next_attempt_at"`
+	Payload       *Alert    `json:"-"` // the alert exactly as notified
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // SilenceRule represents a time-bounded notification suppression.
@@ -208,6 +279,8 @@ type AlertStore interface {
 	UpdateAlertOnEscalation(ctx context.Context, id, severity, message, entityName, details string) error
 	GetActiveAlert(ctx context.Context, source, alertType, entityType string, entityID string) (*Alert, error)
 	ListActiveAlerts(ctx context.Context) ([]*Alert, error)
+	// ListSilencedAlertsSince lists the silenced alerts fired at or after since, newest first.
+	ListSilencedAlertsSince(ctx context.Context, since time.Time) ([]*Alert, error)
 	DeleteInactiveAlertsOlderThan(ctx context.Context, before time.Time) (int64, error)
 	AcknowledgeAlert(ctx context.Context, id string, by string, at time.Time) (bool, error)
 	SetEscalatedAt(ctx context.Context, id string, at time.Time) error
@@ -228,6 +301,18 @@ type ChannelStore interface {
 	ListDeliveriesByAlert(ctx context.Context, alertID string) ([]*NotificationDelivery, error)
 }
 
+// DeliveryQueue is the durable queue a ChannelStore keeps of its pending deliveries.
+type DeliveryQueue interface {
+	// ListDueDeliveries lists up to limit pending deliveries due at now, without those that wait behind a pending delivery of the same alert to the same channel, taking the oldest due of each channel in turn.
+	ListDueDeliveries(ctx context.Context, now time.Time, limit int) ([]*NotificationDelivery, error)
+	// ClaimDelivery holds the attempt due at d.NextAttemptAt until until, and reports false when d has moved on or waits behind an earlier delivery.
+	ClaimDelivery(ctx context.Context, d *NotificationDelivery, until time.Time) (bool, error)
+	// SettleDelivery records the outcome of the attempt claimed until claim, and reports false when that claim no longer holds.
+	SettleDelivery(ctx context.Context, d *NotificationDelivery, claim time.Time) (bool, error)
+	// DropDelivery deletes the delivery claimed until claim, and reports false when that claim no longer holds.
+	DropDelivery(ctx context.Context, d *NotificationDelivery, claim time.Time) (bool, error)
+}
+
 // TriggerStore defines the persistence interface for AlertTrigger objects
 // and their M:N relationship with channels.
 type TriggerStore interface {
@@ -237,7 +322,6 @@ type TriggerStore interface {
 	ListEnabledTriggers(ctx context.Context) ([]*AlertTrigger, error)
 	UpdateTrigger(ctx context.Context, t *AlertTrigger) error
 	DeleteTrigger(ctx context.Context, id string) error
-	SetChannels(ctx context.Context, triggerID string, channelIDs []string) error
 	ListChannelsForTrigger(ctx context.Context, triggerID string) ([]string, error)
 	ListTriggersForChannel(ctx context.Context, channelID string) ([]*AlertTrigger, error)
 }
@@ -252,9 +336,7 @@ type SilenceStore interface {
 
 var errInvalidHeaders = errors.New("headers must be a JSON object of strings")
 
-var secretURLTypes = map[string]bool{"slack": true, "discord": true, "teams": true}
-
-// Redact replaces header values by *** and cuts a platform webhook URL after its host, for every read surface.
+// Redact replaces header values by *** and cuts an HTTP destination after its host, for every read surface.
 func (c *NotificationChannel) Redact() {
 	c.HasSecret = c.Secret != ""
 	headers, err := ParseHeaders(c.Headers)
@@ -267,11 +349,9 @@ func (c *NotificationChannel) Redact() {
 		b, _ := json.Marshal(headers)
 		c.Headers = string(b)
 	}
-	if secretURLTypes[c.Type] {
-		if u, err := url.Parse(c.URL); err == nil && u.Scheme != "" && u.Host != "" {
-			c.URL = u.Scheme + "://" + u.Host
-			c.HasURLSecret = true
-		}
+	if strings.Contains(c.URL, "://") {
+		c.URL = redact.URL(c.URL)
+		c.HasURLSecret = true
 	}
 }
 

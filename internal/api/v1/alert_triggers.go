@@ -83,7 +83,7 @@ func (h *AlertTriggerHandler) HandleCreateTrigger(w http.ResponseWriter, r *http
 		WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid JSON body")
 		return
 	}
-	if err := validateTriggerInput(&input); err != nil {
+	if err := validateTriggerInput(&input, nil); err != nil {
 		WriteError(w, http.StatusBadRequest, "validation_failed", err.Error())
 		return
 	}
@@ -116,7 +116,7 @@ func (h *AlertTriggerHandler) HandleCreateTrigger(w http.ResponseWriter, r *http
 
 	if _, err := h.triggerStore.InsertTrigger(r.Context(), t); err != nil {
 		slog.Error("insert trigger", "error", err)
-		if isUniqueErr(err) {
+		if store.IsUniqueViolation(err) {
 			WriteError(w, http.StatusConflict, "name_conflict", "Trigger name already in use")
 			return
 		}
@@ -160,7 +160,7 @@ func (h *AlertTriggerHandler) HandleUpdateTrigger(w http.ResponseWriter, r *http
 		WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid JSON body")
 		return
 	}
-	if err := validateTriggerInput(&input); err != nil {
+	if err := validateTriggerInput(&input, existing); err != nil {
 		WriteError(w, http.StatusBadRequest, "validation_failed", err.Error())
 		return
 	}
@@ -191,7 +191,7 @@ func (h *AlertTriggerHandler) HandleUpdateTrigger(w http.ResponseWriter, r *http
 
 	if err := h.triggerStore.UpdateTrigger(r.Context(), existing); err != nil {
 		slog.Error("update trigger", "error", err)
-		if isUniqueErr(err) {
+		if store.IsUniqueViolation(err) {
 			WriteError(w, http.StatusConflict, "name_conflict", "Trigger name already in use")
 			return
 		}
@@ -237,8 +237,8 @@ func (h *AlertTriggerHandler) HandleDeleteTrigger(w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// validateTriggerInput enforces field-level rules common to create and update.
-func validateTriggerInput(t *triggerInput) error {
+// validateTriggerInput enforces the field-level rules of a create, or of an update of stored.
+func validateTriggerInput(t *triggerInput, stored *alert.AlertTrigger) error {
 	if t.Name == "" {
 		return errors.New("field=name: required")
 	}
@@ -248,7 +248,14 @@ func validateTriggerInput(t *triggerInput) error {
 	if len(t.ChannelIDs) == 0 {
 		return errors.New("field=channel_ids: at least one channel is required")
 	}
-	return nil
+	seen := make(map[string]bool, len(t.ChannelIDs))
+	for _, id := range t.ChannelIDs {
+		if seen[id] {
+			return errors.New("field=channel_ids: channel " + id + " is repeated")
+		}
+		seen[id] = true
+	}
+	return alert.ValidateTriggerFilters(t.FilterSeverities, t.FilterSources, t.FilterScopes, stored)
 }
 
 // refuseAdvancedFilters writes the edition refusal when a request sets a scope
@@ -274,9 +281,4 @@ func (h *AlertTriggerHandler) checkChannelsExist(r *http.Request, ids []string) 
 		}
 	}
 	return nil
-}
-
-// isUniqueErr reports a unique-constraint failure on either storage engine.
-func isUniqueErr(err error) bool {
-	return store.IsUniqueViolation(err)
 }

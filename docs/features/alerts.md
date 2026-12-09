@@ -1,6 +1,6 @@
 # Alert Engine
 
-Unified alerts across all monitoring sources. Webhook and Discord channels in every edition, email and Telegram with Personal, Slack and Teams with Pro. Silence rules for planned maintenance. Three delivery attempts per notification.
+Unified alerts across all monitoring sources. Webhook and Discord channels in every edition, email and Telegram with Personal, Slack and Teams with Pro. Silence rules for planned maintenance. Notifications are kept until delivered and retried for up to 24 hours.
 
 ---
 
@@ -20,8 +20,9 @@ maintenant raises alerts from every monitoring subsystem. An alert is identified
 | `certificate` | `expired`, `chain_invalid`, `hostname_mismatch` | `certificate` | Critical | The first scan that no longer shows the problem |
 | `certificate` | `ocsp_revoked` (Personal) | `certificate` | Critical | The first scan that no longer reports the staple as revoked |
 | `resource` | `cpu_threshold`, `memory_threshold` | `container` | Warning | The metric is back under its threshold |
-| `update` | `update_available` | `container` | Info, Critical for a major update | A scan no longer finds the update |
+| `update` | `update_available` | `container` | Info, Warning or Critical by the risk score of the update | A scan no longer finds the update |
 | `agent` | `disconnected` | `agent` | Warning | The agent reconnects; revoking or deleting it clears the alert |
+| `agent` | `runtime_unreachable` | `agent` | Warning | The agent reports that its runtime answers again, or disconnects; revoking or deleting it clears the alert |
 | `host` | `os_eol` | `agent` | Warning, then Critical | The host reports a supported version |
 | `security` | `dangerous_configuration` | `container` | Critical, Warning or Info, by the worst insight | The container has no insight left |
 | `security` | `posture_threshold` (Personal) | `infrastructure` | Warning, Critical more than 20 points under the threshold | The score is back at or above the threshold |
@@ -33,6 +34,7 @@ maintenant raises alerts from every monitoring subsystem. An alert is identified
 | `swarm` | `update_rollback`, `update_stalled` | `swarm_service` | Warning | A rolling update of the service completes |
 | `kubernetes` | `replica_health` | `workload` | Warning, Critical with no ready replica | The workload has all its replicas ready |
 | `kubernetes` | `crash_loop` | `pod` | Critical | The pod stops crash-looping |
+| `kubernetes` | `pod_pending` | `pod` | Warning | The pod can start |
 | `kubernetes` | `node_condition` | `node` | Critical when not Ready, Warning under memory, disk or PID pressure | The node has no problem left |
 
 Removing the object an alert is about resolves the alert. A container labelled `maintenant.ignore`, a Swarm service labelled with it and a Kubernetes workload annotated with it raise none. The Swarm service alerts read the label on the service itself (`deploy.labels` in a stack file), not on its task containers.
@@ -40,12 +42,12 @@ Removing the object an alert is about resolves the alert. A container labelled `
 ### Container alerts
 
 - **`restart_loop`** fires when a container comes back up and has restarted at least `maintenant.alert.restart_threshold` times (default 3) in the last 10 minutes.
-- **`health_unhealthy`** fires only when a container that was `healthy` becomes `unhealthy`. A container that goes from `starting` straight to `unhealthy` raises nothing.
+- **`health_unhealthy`** fires when a container becomes `unhealthy`, whether it was `healthy` or still `starting` (a health check that never passed). A container that is `starting` raises nothing.
 - **`maintenant.alert.severity`** sets the severity of `container_down` alone. The other container alerts keep the severities above.
 
 ### Container down
 
-A container that stops and stays stopped raises no alert on its own: `restart_loop` needs it to come back, and `health_unhealthy` needs a `HEALTHCHECK`. Set `MAINTENANT_CONTAINER_DOWN_AFTER` to a Go duration (`5m`, `30s`, `1h`) and `container_down` fires once a container has been in `exited` or `dead` for that long, at the severity configured on the container (`warning` unless `maintenant.alert.severity` says otherwise). It resolves on its own when the container runs again.
+A container that stops and stays stopped raises no alert on its own: `restart_loop` needs it to come back, and `health_unhealthy` needs a `HEALTHCHECK`. Set `MAINTENANT_CONTAINER_DOWN_AFTER` to a Go duration (`5m`, `30s`, `1h`) and `container_down` fires once a container has been in `exited` or `dead` for that long, at the severity configured on the container (`warning` unless `maintenant.alert.severity` says otherwise). It resolves on its own when the container runs again. The container of a failed Swarm task stays in the task history once Swarm replaces it: it raises no `container_down` while a task container of the same service runs, and an alert it raised before resolves then.
 
 The check is off by default (unset, or `0`), because switching it on alerts retroactively on every container already stopped. A value that is not a valid duration stops maintenant from starting, so a typo cannot leave the check silently off. A container that stops cleanly is recorded as `completed` and never counts as down, so a finished job stays quiet. Clean means exit code 0, or 143 (SIGTERM), or 137 (SIGKILL) unless the kernel's out-of-memory killer sent it: an OOM kill is a crash. The sweep runs every 30 seconds, which is the alert's resolution, not its threshold. It covers the containers of remote agents as well.
 
@@ -59,11 +61,13 @@ CPU and memory are independent alerts, `cpu_threshold` and `memory_threshold`, a
 
 ### Update alerts
 
-`update_available` fires when a scan finds an update for a running container. Its severity is Critical for a major update and Info for every other one, and the `maintenant.update.alert_on` label can narrow which updates raise it. See [Update Intelligence](updates.md#update-alerts).
+`update_available` fires when a scan finds an update for a running container. Its severity follows the risk score of the update: Critical from 81, Warning from 61, Info below. The `maintenant.update.alert_on` label can narrow which updates raise it. See [Update Intelligence](updates.md#update-alerts).
 
 ### Agent and host alerts
 
 An agent alert fires when a remote agent stops reporting, whether its stream dropped or it stopped sending for longer than `MAINTENANT_AGENT_STALE_THRESHOLD_SECONDS` (60 seconds by default), and resolves on reconnection. Revoking or deleting an agent clears it instead of raising one, and nothing fires while the server itself shuts down.
+
+A second agent alert, `runtime_unreachable`, fires when an agent that is still connected reports that its container runtime stopped answering. It resolves when the agent reports that the runtime answers again, which it also states each time it connects, and revoking or deleting the agent clears it. It also resolves when the agent disconnects, since the `disconnected` alert then says what is known; the agent states its runtime again when it reconnects, and the alert is raised again if the runtime still does not answer.
 
 A host alert fires when the operating system of a monitored host reaches the end of its free security support: warning 30 days before, escalated in place to critical the day after the date, and resolved once the host reports a newer version. See [Host OS End-of-Support](host-os.md).
 
@@ -82,7 +86,8 @@ Swarm alerts come from the Swarm cluster the server is connected to, and Kuberne
 - **`quorum_degraded`** fires once when fewer managers than the quorum (more than half of them) are ready, or when the managers report that the swarm has no leader.
 - **`update_rollback`** and **`update_stalled`** follow the rolling update status of a service: a rollback that completed, or an update that paused.
 - **`replica_health`** (Kubernetes) fires after a workload has been under-replicated for 5 minutes, and escalates to Critical when no replica is ready. Jobs and workloads with no desired replica are not checked.
-- **`crash_loop`** (Kubernetes) fires for a pod in `CrashLoopBackOff`, or that restarted 3 times in 10 minutes.
+- **`crash_loop`** (Kubernetes) fires for a pod in `CrashLoopBackOff`, or that restarted 3 times in 10 minutes. Init containers count.
+- **`pod_pending`** (Kubernetes) fires for a pod that no Deployment, StatefulSet or DaemonSet owns once it has been unable to start for 5 minutes: unschedulable, or a container stuck on `ImagePullBackOff`, `ErrImagePull`, `CreateContainerConfigError` or `InvalidImageName`. A pod that is still starting (init containers, image pull) raises nothing. The pods of those controllers are covered by `replica_health`.
 - **`node_condition`** is one alert per node. A node whose Ready condition is False or Unknown counts as not ready. If the nodes cannot be listed, no node alert is raised or resolved.
 
 The Kubernetes alerts are evaluated every 30 seconds.
@@ -97,8 +102,8 @@ See [Docker Swarm](swarm.md) and the [Kubernetes guide](../guides/kubernetes.md)
 - **Same event again.** While an alert is active, a further event with the same source, type and entity is ignored. One with a higher severity raises the active alert in place: new severity, message, entity name and details, a new `alert.fired` broadcast and a new notification whose message starts with "Severity raised from X to Y", and the escalation policies are evaluated again. The severity of an active alert never goes down. If the alert is already acknowledged, it keeps its acknowledgment: the notification is still sent once, but no escalation starts again.
 - **Recovery.** The alert becomes `resolved` and gets a `resolved_at`. A second alert record, `resolved` with severity `info` and the recovery message, is stored and referenced by `resolved_by_id`. Channels receive a resolved notification, routed by the severity, source and entity of the original alert.
 - **Entity removed.** When a container is archived, an endpoint, a heartbeat or a certificate is deleted, or a heartbeat is paused, its active alerts are resolved without a recovery record and without a notification (the dashboard still receives `alert.resolved`). At startup, maintenant also resolves any active alert whose container, agent, heartbeat, endpoint or certificate no longer exists, so alerts left behind by an earlier run cannot linger.
-- **Silenced.** An alert that fires while a [silence rule](#silence-rules) or a maintenance window matches is stored as `silenced` and broadcast as `alert.silenced`. It is not sent and not escalated.
-- **Retention.** Once a day, resolved and silenced alerts are deleted 90 days after their resolution (or after their creation when they have no resolution time). An active alert is never deleted.
+- **Silenced.** An alert that fires while a [silence rule](#silence-rules) or a maintenance window matches is stored as `silenced` and broadcast as `alert.silenced`. It is not sent and not escalated while it is held. Once no rule and no window covers it any more, it becomes `active`, is sent and is escalated like a first event, and if its entity recovers before that it is resolved without a notification.
+- **Retention.** At startup and then once a day, resolved and silenced alerts are deleted 90 days after their resolution (or after their creation when they have no resolution time). An active alert is never deleted.
 
 ---
 
@@ -129,7 +134,7 @@ A channel is a destination. maintenant delivers alerts to Discord, Telegram, ema
 
 A channel is returned with its `id`, these fields, `has_secret` (the secret itself is never returned), `suspended` and `required_edition`. `GET /api/v1/channels` adds `health`: `failing` when the last delivery through the channel failed, `healthy` otherwise.
 
-Updating a channel with `PUT` changes only the fields you send. A `secret` can be replaced but not cleared: delete the channel instead. Creating, updating, enabling or testing a channel of a type the running edition does not open answers `403 EDITION_REQUIRED`.
+Updating a channel with `PUT` changes only the fields you send. A `secret` can be replaced but not cleared: delete the channel instead. On Pro, deleting a channel that a level of an escalation policy still notifies answers `409 CHANNEL_IN_USE` with the names of those policies: remove the channel from them first. Creating, updating, enabling or testing a channel of a type the running edition does not open answers `403 EDITION_REQUIRED`.
 
 ### Discord
 
@@ -160,11 +165,11 @@ POST /api/v1/channels
 
 #### Webhook payload
 
-maintenant sends one `POST` per notification, with `Content-Type: application/json` and the channel's own headers. Any 2xx answer counts as delivered; anything else, or no answer within 10 seconds, is retried as described in [Delivery and Retries](#delivery-and-retries).
+maintenant sends one `POST` per notification, with `Content-Type: application/json`, the channel's own headers and `X-maintenant-Delivery`, the UUID of the delivery, which stays the same from one attempt to the next. Any 2xx answer counts as delivered; a 4xx other than 408 and 429 fails at once; anything else, or no answer within 10 seconds, is retried as described in [Delivery and Retries](#delivery-and-retries). A 307 or 308 redirect is followed, since it keeps the `POST` and its body; a 301, 302 or 303 counts as a failed attempt and is retried, so give the channel the final address.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `event` | string | `alert.fired`, `alert.resolved` or `test` |
+| `event` | string | `alert.fired`, `alert.resolved`, `alert.acknowledged` (the acknowledgment notice of an [escalation policy](alert-escalation.md#acknowledgment-stops-escalation)) or `test` |
 | `timestamp` | string | When the notification was sent, RFC 3339 UTC |
 | `alert.id` | string | UUID of the alert. The resolved notification carries the id of the alert it resolves. |
 | `alert.agent_id` | string | UUID of the host the alert belongs to. The server's own runtime is `00000000-0000-0000-0000-000000000000`; remote hosts are listed by `GET /api/v1/agents`. |
@@ -172,7 +177,7 @@ maintenant sends one `POST` per notification, with `Content-Type: application/js
 | `alert.source` | string | `container`, `endpoint`, `heartbeat`, `certificate`, `resource`, `update`, `security`, `agent`, `host`, `swarm` or `kubernetes` (see [Alert Sources](#alert-sources)) |
 | `alert.alert_type` | string | Source-specific type, such as `consecutive_failure` or `restart_loop` |
 | `alert.severity` | string | `critical`, `warning` or `info` |
-| `alert.status` | string | `active` on `alert.fired`, `resolved` on `alert.resolved` |
+| `alert.status` | string | `active` on `alert.fired` and `alert.acknowledged`, `resolved` on `alert.resolved` |
 | `alert.message` | string | Human-readable description; on `alert.resolved`, the recovery message |
 | `alert.entity_type`, `alert.entity_id`, `alert.entity_name` | string | The monitored object: its type, UUID and display name |
 | `alert.fired_at` | string | When the condition was detected, RFC 3339 UTC |
@@ -194,14 +199,14 @@ An alert that fires:
     "alert_type": "consecutive_failure",
     "severity": "critical",
     "status": "active",
-    "message": "Endpoint https://api.example.com/health failed 3 consecutive checks",
+    "message": "Endpoint https://api.example.com failed 3 consecutive checks",
     "entity_type": "endpoint",
     "entity_id": "0198b1c2-8b4f-7a11-8d22-3e5f6071b8c9",
     "entity_name": "api",
     "fired_at": "2026-03-01T02:00:00Z",
     "created_at": "2026-03-01T02:00:00Z",
     "details": {
-      "target": "https://api.example.com/health",
+      "target": "https://api.example.com",
       "failures": 3,
       "threshold": 3,
       "last_error": "connection refused"
@@ -233,7 +238,7 @@ The same alert when it recovers. The id, the host, the entity, `fired_at` and `d
     "resolved_at": "2026-03-01T02:04:30Z",
     "resolved_by_id": "0198b1c6-9d01-7c22-b733-4f6a7182c9da",
     "details": {
-      "target": "https://api.example.com/health",
+      "target": "https://api.example.com",
       "failures": 3,
       "threshold": 3,
       "last_error": "connection refused"
@@ -259,9 +264,9 @@ Email goes through your own SMTP server, set with environment variables. The cha
 | `MAINTENANT_SMTP_FROM` | `maintenant@localhost` | Sender address. |
 | `MAINTENANT_SMTP_ALLOW_PLAINTEXT` | `false` | Lets a server that does not announce STARTTLS receive mail in clear. Logged as a warning at startup. |
 
-On a port other than 465, maintenant upgrades the connection with STARTTLS and gives up the delivery if the upgrade fails. A server that does not announce STARTTLS gets nothing: the send fails with `smtp: <host> does not offer STARTTLS; set MAINTENANT_SMTP_ALLOW_PLAINTEXT=true to send in clear`. With `MAINTENANT_SMTP_ALLOW_PLAINTEXT=true` such a server receives the mail in clear, and with credentials set the send still fails unless the server is `localhost`, because the credentials would travel in clear. Server certificates are checked against the system roots plus `MAINTENANT_CA_CERT`. A send gives up after 30 seconds.
+On a port other than 465, maintenant upgrades the connection with STARTTLS and gives up the delivery if the upgrade fails. A server that does not announce STARTTLS gets nothing: the send fails with `smtp: <host> does not offer STARTTLS; set MAINTENANT_SMTP_ALLOW_PLAINTEXT=true to send in clear`. With `MAINTENANT_SMTP_ALLOW_PLAINTEXT=true` such a server receives the mail in clear, and with credentials set the send still fails unless the server is `localhost`, because the credentials would travel in clear. Server certificates are checked against the system roots plus `MAINTENANT_CA_CERT`. Without `MAINTENANT_CA_CERT`, the certificate of a local server is not checked, so that a relay with a self-signed certificate works: `localhost`, a host name without a dot such as `smtp-relay`, or a loopback or private address. With `MAINTENANT_CA_CERT` set, a local server is checked like any other: its certificate must be signed by a CA of the bundle or by a system root, and must be valid for the configured host. A send gives up after 30 seconds.
 
-The subject reads `[maintenant] ALERT: <message>` or `[maintenant] RESOLVED: <message>`, and the test email reads `[maintenant] TEST: Test notification`. The body is plain text.
+The subject reads `[maintenant] ALERT: <message>` or `[maintenant] RESOLVED: <message>`, the acknowledgment notice of an escalation `[maintenant] ACKNOWLEDGED: <message>`, and the test email reads `[maintenant] TEST: Test notification`. The body is plain text.
 
 To tell several instances apart, set a subject label on the channel (the **Subject label** field, or `config` `{"subject_label": "prod-paris"}` through the API and MCP). It replaces `maintenant` between the brackets: `[prod-paris] ALERT: <message>`. Surrounding spaces are dropped, and an empty label brings back `maintenant`. A label holds at most 64 characters and no line break or other control character; anything else is refused with `400 VALIDATION_ERROR`. The same SMTP server sends the status page mails.
 
@@ -310,7 +315,9 @@ the database and its backups as secrets.
 
 Messages use Telegram's HTML formatting: a severity emoji and the entity on the
 first line, so a phone notification says what happened before you open it. A
-recovery arrives as a separate message, marked ✅. Anything over Telegram's
+recovery arrives as a separate message, marked ✅. The acknowledgment notice of an
+escalation is marked 👀 and gives who acknowledged and when, in place of the
+severity and the firing time. Anything over Telegram's
 4096-character limit is truncated with a visible marker rather than rejected.
 
 When a send fails, the log and the delivery record carry Telegram's own words
@@ -385,13 +392,13 @@ POST /api/v1/alert-triggers
 |-------|-------------|
 | `name` | Required, at most 120 characters, unique (`409 name_conflict`). |
 | `filter_severities` | Comma-separated severities: `critical`, `warning`, `info`. |
-| `filter_sources` | Comma-separated sources: `container`, `endpoint`, `heartbeat`, `certificate`, `resource`, `update`, `security`, `agent`, `host`, `swarm`, `kubernetes`. |
-| `filter_scopes` | Comma-separated `entity_type:entity_id` pairs, such as `container:0198b1c2-…`. The entity types are in the table of [alert sources](#alert-sources). The id is the one the alert carries in `entity_id`: a UUID for most entities, a Docker ID for Swarm objects, and for Kubernetes `namespace/Kind/name` for a workload (`production/Deployment/api`), `namespace/name` for a pod and the node name for a node. |
+| `filter_sources` | Comma-separated sources: `container`, `endpoint`, `heartbeat`, `certificate`, `resource`, `update`, `security`, `agent`, `host`, `swarm`, `kubernetes`. Any other source is refused on creation. |
+| `filter_scopes` | Comma-separated `entity_type:entity_id` pairs, such as `container:0198b1c2-…`. The entity types are in the table of [alert sources](#alert-sources). The id is the one the alert carries in `entity_id`: a UUID for most entities, a Docker ID for Swarm objects, and for Kubernetes `namespace/Kind/name` for a workload (`production/Deployment/api`), `namespace/name` for a pod and the node name for a node. The alerts of the `infrastructure` and `swarm_cluster` entities carry no id: their scopes are written `infrastructure:` and `swarm_cluster:`, with the colon and nothing after it. A scope with another entity type, or with an id missing where the entity has one, is refused on creation. |
 | `enabled` | Defaults to `true` on creation and keeps its value on update when omitted. |
 | `notify_on_resolve` | Defaults to `true` and keeps its value on update when omitted. Set it to `false` for a channel that should only receive failures. |
 | `channel_ids` | Required, at least one channel UUID, each of an existing channel. |
 
-Filters combine in AND between fields and OR within a field. An empty filter matches everything. A disabled channel is skipped. Multiple triggers can share the same channel without duplicating deliveries: a channel receives an alert once, however many triggers match. A `PUT` needs the `name` and the `channel_ids` again, and a filter left out is cleared. Unknown fields are ignored. An unknown trigger answers `404 trigger_not_found`, and a request that breaks a rule `400 validation_failed`.
+Filters combine in AND between fields and OR within a field. An empty filter matches everything. A disabled channel is skipped. Multiple triggers can share the same channel without duplicating deliveries: a channel receives an alert once, however many triggers match. A `PUT` needs the `name` and the `channel_ids` again, and a filter left out is cleared. Unknown fields are ignored. An unknown trigger answers `404 trigger_not_found`, and a request that breaks a rule `400 validation_failed`. A `PUT` accepts the sources and scopes the trigger already holds, whatever they are, and checks only the ones it adds.
 
 A trigger relays both the initial alert and its recovery. The recovery of an alert is matched with the source, severity and scope of the original alert, so a trigger on `critical` receives the recovery of a critical alert.
 
@@ -464,9 +471,9 @@ DELETE /api/v1/silence/{id}
 | `entity_id` | Optional. Only alerts about this entity. |
 | `reason` | Optional free text. |
 
-An alert is silenced when it matches every field the rule sets, and a rule that sets none silences everything. The list answers `{"rules": […]}` with, for each rule, `starts_at`, `duration_seconds`, `expires_at` and `is_active`. Cancelling a rule keeps it in the full list, inactive.
+An alert is silenced when it matches every field the rule sets, and a rule that sets none silences everything. The list answers `{"rules": […]}` with, for each rule, `starts_at`, `duration_seconds`, `expires_at` and `is_active`. Cancelling a rule keeps it in the full list, inactive. A rule is deleted 90 days after it expired or was cancelled.
 
-A silence only affects alerts that fire while it is in effect. It does not mute an alert that is already active, and an alert that fired during the silence stays silenced after the rule ends. Silenced alerts are listed by `GET /api/v1/alerts?status=silenced`.
+A silence only affects alerts that fire while it is in effect. It does not mute an alert that is already active, and an alert that fired during the silence is held, not discarded. Held alerts are re-evaluated every 30 seconds: one that no silence rule or maintenance window covers any more becomes `active`, is notified and starts its escalation, as if it had just fired. After a restart this still applies to the alerts held in the last 24 hours. An alert whose entity recovers while it is held is resolved without a notification. Silenced alerts are listed by `GET /api/v1/alerts?status=silenced`.
 
 !!! tip "Use silence rules for deployments"
     Create a silence rule before deploying to avoid alerting on expected
@@ -495,13 +502,17 @@ The **Active Alerts** list of the Alerts page has an **Acknowledge** button, whi
 
 ## Delivery and Retries
 
-Notifications are delivered by ten workers, each fed by its own queue of 256 notifications. If a queue is full, the notification is dropped and a warning is logged.
+Each notification is written to the `notification_deliveries` table, then sent at once by the worker of its channel. Every channel has its own worker and its own queue of 256 notifications, and sends them one at a time: a channel that does not answer delays its own notifications only. The table is what keeps a notification: one whose queue is full, or that was waiting when maintenant stopped, stays there and is picked up again within 5 seconds, at startup too.
 
-The notifications of one alert to one channel always go through the same worker, so they reach the channel in order: a recovery never overtakes the alert it resolves, even when the alert is still being retried. Other alerts and other channels are spread over the ten workers.
+The notifications of one alert to one channel reach the channel in order: a recovery waits until the alert it resolves has been delivered or has failed, even when that alert is waiting for a retry. An alert resolved before its notification went out is still notified, as it was when it fired, and its recovery follows. A reminder that has not gone out yet is replaced by the next reminder of the same alert to the same channel, so a destination back after a long outage receives the latest one only.
 
-A delivery makes up to **three attempts**: one at once, one after 1 second and one after 5 seconds. A sender can lengthen the wait, never shorten it: a Telegram rate limit raises it to the delay Telegram asked for. An HTTP attempt times out after 10 seconds and an email attempt after 30. Every failed attempt is logged with its error. After the third failure the delivery is recorded as `failed` and is not retried later. An email channel with no SMTP server configured fails at once, without retries.
+A failed attempt is retried 5 seconds later, then 10, 20, 40 seconds later and so on, the wait doubling up to one hour. A sender can lengthen the wait, never shorten it: a Telegram rate limit raises it to the delay Telegram asked for. A notification still not delivered 24 hours after it was created is recorded as `failed` and not retried, and one found older than that at startup is closed the same way without being sent. A refusal that will not change, an HTTP 4xx other than 408 and 429, fails at once, as does an email channel with no SMTP server configured. An HTTP attempt times out after 10 seconds and an email attempt after 30. Every failed attempt is logged with its error.
 
-Deliveries are kept in the `notification_deliveries` table, which no API lists. A delivery is `pending`, `delivered`, `failed` or `suspended`, and a channel whose last delivery failed shows `health: failing`.
+While the database does not answer, an alert that could not be stored is kept in memory and stored again every 30 seconds until it succeeds. A notification whose triggers or channels could not be read is routed again every 30 seconds, and given up with an error in the log after 24 hours.
+
+An attempt is sent once, even by several instances sharing one PostgreSQL database. If maintenant stops between a successful send and its record, the notification goes out again with the same `X-maintenant-Delivery` id, so a webhook receiver can drop the copy.
+
+Deliveries are kept in the `notification_deliveries` table, which no API lists. A delivery is `pending` (waiting for its first attempt or for a retry), `delivered`, `failed` or `suspended`, and a channel whose last delivery failed, or waits for a retry, shows `health: failing`. Disabling a channel cancels the notifications it still had to send: they are removed, and the channel's health does not change.
 
 ---
 

@@ -240,7 +240,7 @@ chown 65534:65534 /path/to/data/maintenant.db*
 
 ## The container turns unhealthy during an upgrade
 
-Schema migrations run before the HTTP listener opens, so `/api/v1/health` does not answer while they work. On a large database that is minutes, and longer for the one-time UUID conversion of an old install. The image's healthcheck allows a 30 s start period then three failed probes 30 s apart, so Docker reports `unhealthy` about two minutes in.
+Schema migrations run before the HTTP listener opens, so `/api/v1/health` does not answer while they work. On a large database that is minutes, and longer for the one-time UUID conversion of an old install. The image's healthcheck allows a 10 minute start period, during which the container stays `starting`, then three failed probes 30 s apart: Docker reports `unhealthy` only when a migration runs past about 11 minutes.
 
 Docker itself does not restart an unhealthy container, so the migration goes on. Wait for `database migration` with `"status":"migrations applied"` in the logs. What can interrupt it is an orchestrator that restarts unhealthy containers (Swarm, an `autoheal` sidecar, a Kubernetes liveness probe without a startup probe). An interrupted migration is detected at the next start (`dirty migration state detected, auto-recovering`) and replayed from its beginning, so each restart only loses time. On Kubernetes the chart's `startupProbe` covers this: see [Health Probes](guides/kubernetes.md#health-probes).
 
@@ -266,7 +266,7 @@ The `kubeconfig` and `error` fields name the file and the failure. If you want D
 
 ## An HTTPS host shows as down (or degraded) with "unknown authority"
 
-The host is answering; maintenant just refuses to trust the certificate it presents. Since it is reachable, it is reported as **degraded** rather than down.
+The host is answering; maintenant just refuses to trust the certificate it presents. Since it is reachable, it is reported as **degraded** rather than down, as long as the application answers with an expected status; an endpoint with custom headers, or with credentials or a query string in its URL, is judged on its TLS answer only (see [Untrusted certificates](features/certificates.md#untrusted-certificates-are-degraded-not-down)).
 
 If the certificate comes from your own PKI, trust the root instead of disabling verification:
 
@@ -501,7 +501,7 @@ If you set a license key and still see Community, check the license with `GET /a
 
 **Symptom:** behind a reverse proxy, the public status page or the MCP endpoint answer `429` with `{"error":{"code":"rate_limited","message":"Too many requests"}}` as soon as a few clients are active.
 
-**Why it happens:** `MAINTENANT_TRUSTED_PROXIES` is empty by default, which means no forwarded header is read. Every request is attributed to the address that opened the connection, that is the proxy, so all clients share one bucket (10 requests per second, burst 20, on `/status/`, `/mcp` and `/oauth/`; 50 per second, burst 200, on `/api/`). Pings with a known token are counted per token and are not affected. maintenant logs one `WARN` naming `MAINTENANT_TRUSTED_PROXIES` when it sees forwarded headers it ignores. `X-Forwarded-Host` is ignored too, so the gRPC address offered to new agents comes from the request's own `Host` unless `MAINTENANT_GRPC_URL` is set.
+**Why it happens:** `MAINTENANT_TRUSTED_PROXIES` is empty by default, which means no forwarded header is read. Every request is attributed to the address that opened the connection, that is the proxy, so all clients share one bucket (10 requests per second, burst 20, on `/status/`, `/mcp` and `/oauth/`; 50 per second, burst 200, on `/api/`). Pings with a known token are counted per token and are not affected. maintenant logs a `WARN` naming `MAINTENANT_TRUSTED_PROXIES` at every start when the variable is empty while `MAINTENANT_BASE_URL` or `MAINTENANT_STATUS_URL` is an https URL, and one more when it sees forwarded headers it ignores. `X-Forwarded-Host` is ignored too, so the gRPC address offered to new agents comes from the request's own `Host` unless `MAINTENANT_GRPC_URL` is set.
 
 **Fix:** list the addresses your proxy connects from:
 

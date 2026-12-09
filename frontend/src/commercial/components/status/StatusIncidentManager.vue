@@ -5,13 +5,14 @@
 -->
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useStatusAdminStore } from '@/stores/statusAdmin'
 import { useConfirm } from '@/composables/useConfirm'
 import {
   createIncident,
   postIncidentUpdate,
   deleteIncident,
+  listIncidents,
   type Incident,
 } from '@/services/statusApi'
 import FormField from '@/components/ui/FormField.vue'
@@ -20,6 +21,7 @@ import TextareaInput from '@/components/ui/TextareaInput.vue'
 import SelectInput from '@/components/ui/SelectInput.vue'
 import CheckboxInput from '@/components/ui/CheckboxInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import InlineAlert from '@/components/ui/InlineAlert.vue'
 
 const store = useStatusAdminStore()
 
@@ -35,6 +37,8 @@ const showUpdateForm = ref<string | null>(null)
 const updateForm = ref({ status: 'identified', message: '' })
 
 const statusFilter = ref('')
+const busy = ref(false)
+const error = ref('')
 
 function resetCreateForm() {
   createForm.value = { title: '', severity: 'minor', component_ids: [], message: '' }
@@ -42,30 +46,57 @@ function resetCreateForm() {
 }
 
 async function submitCreate() {
-  await createIncident(createForm.value)
-  resetCreateForm()
-  store.fetchIncidents()
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await createIncident(createForm.value)
+    resetCreateForm()
+    store.fetchIncidents()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Failed to create incident'
+  } finally {
+    busy.value = false
+  }
 }
 
 async function submitUpdate(incidentId: string) {
-  await postIncidentUpdate(incidentId, updateForm.value)
-  showUpdateForm.value = null
-  updateForm.value = { status: 'identified', message: '' }
-  store.fetchIncidents()
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await postIncidentUpdate(incidentId, updateForm.value)
+    showUpdateForm.value = null
+    updateForm.value = { status: 'identified', message: '' }
+    store.fetchIncidents()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Failed to post update'
+  } finally {
+    busy.value = false
+  }
 }
 
 const confirm = useConfirm()
 
 async function handleDelete(id: string) {
-  const ok = await confirm({
-    title: 'Delete incident',
-    message: 'Remove this incident and all its updates? This cannot be undone.',
-    confirmLabel: 'Delete',
-    destructive: true,
-  })
-  if (!ok) return
-  await deleteIncident(id)
-  store.fetchIncidents()
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const ok = await confirm({
+      title: 'Delete incident',
+      message: 'Remove this incident and all its updates? This cannot be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    })
+    if (!ok) return
+    await deleteIncident(id)
+    store.fetchIncidents()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Failed to delete incident'
+  } finally {
+    busy.value = false
+  }
 }
 
 function startPostUpdate(inc: Incident) {
@@ -73,9 +104,37 @@ function startPostUpdate(inc: Incident) {
   updateForm.value = { status: inc.status, message: '' }
 }
 
-function applyFilter() {
-  store.fetchIncidents({ status: statusFilter.value || undefined })
+const filtered = ref<{ incidents: Incident[]; total: number } | null>(null)
+const filterState = ref<'idle' | 'loading' | 'failed'>('idle')
+
+async function loadFiltered() {
+  const status = statusFilter.value
+  if (!status) {
+    filtered.value = null
+    filterState.value = 'idle'
+    return
+  }
+  filterState.value = 'loading'
+  try {
+    const res = await listIncidents({ status })
+    if (status !== statusFilter.value) return
+    filtered.value = { incidents: res.incidents ?? [], total: res.total ?? 0 }
+    filterState.value = 'idle'
+  } catch (e) {
+    if (status !== statusFilter.value) return
+    filterState.value = 'failed'
+    error.value = e instanceof Error ? e.message : 'Failed to load incidents'
+  }
 }
+
+watch([statusFilter, () => store.incidents], loadFiltered)
+
+const visibleIncidents = computed(() =>
+  (filtered.value?.incidents ?? store.incidents ?? []).filter(
+    (inc) => !statusFilter.value || inc.status === statusFilter.value,
+  ),
+)
+const visibleTotal = computed(() => filtered.value?.total ?? store.incidentsTotal)
 
 const severityColors: Record<string, { bg: string; color: string }> = {
   minor: { bg: 'var(--mnt-status-warn-bg)', color: 'var(--mnt-status-warn)' },
@@ -103,11 +162,12 @@ const incidentStatusOptions = ['investigating', 'identified', 'monitoring', 'res
           v-model="statusFilter"
           size="sm"
           :options="[{ value: '', label: 'All statuses' }, ...incidentStatusOptions.map((s) => ({ value: s, label: s }))]"
-          @change="applyFilter"
         />
         <UiButton variant="primary" @click="showCreateForm = true">Create Incident</UiButton>
       </div>
     </div>
+
+    <InlineAlert v-if="error" class="mb-4" severity="critical" title="Request failed" tag="">{{ error }}</InlineAlert>
 
     <!-- Create form -->
     <div v-if="showCreateForm" class="mb-4 rounded-lg border p-4" style="background: var(--mnt-bg-surface); border-color: var(--mnt-border-default)">
@@ -142,20 +202,20 @@ const incidentStatusOptions = ['investigating', 'identified', 'monitoring', 'res
           </template>
         </FormField>
         <div class="flex gap-2">
-          <UiButton type="submit" variant="primary">Create</UiButton>
+          <UiButton type="submit" variant="primary" :loading="busy">Create</UiButton>
           <UiButton type="button" variant="secondary" @click="resetCreateForm">Cancel</UiButton>
         </div>
       </form>
     </div>
 
     <!-- Incident list -->
-    <div v-if="(store.incidents?.length ?? 0) === 0 && !store.incidentsLoading" class="rounded-lg border p-6 text-center" style="background: var(--mnt-bg-surface); border-color: var(--mnt-border-default)">
+    <div v-if="visibleIncidents.length === 0 && !store.incidentsLoading && filterState === 'idle'" class="rounded-lg border p-6 text-center" style="background: var(--mnt-bg-surface); border-color: var(--mnt-border-default)">
       <p class="text-sm" style="color: var(--mnt-text-muted)">No incidents</p>
     </div>
 
     <div class="space-y-3">
       <div
-        v-for="inc in store.incidents"
+        v-for="inc in visibleIncidents"
         :key="inc.id"
         class="rounded-lg border p-4"
         style="background: var(--mnt-bg-surface); border-color: var(--mnt-border-default)"
@@ -186,7 +246,7 @@ const incidentStatusOptions = ['investigating', 'identified', 'monitoring', 'res
             <UiButton v-if="inc.status !== 'resolved'" variant="secondary" size="sm" @click="startPostUpdate(inc)">
               Post Update
             </UiButton>
-            <UiButton variant="danger-ghost" size="sm" @click="handleDelete(inc.id)">Delete</UiButton>
+            <UiButton variant="danger-ghost" size="sm" :disabled="busy" @click="handleDelete(inc.id)">Delete</UiButton>
           </div>
         </div>
 
@@ -216,7 +276,7 @@ const incidentStatusOptions = ['investigating', 'identified', 'monitoring', 'res
               </template>
             </FormField>
             <div class="flex gap-2">
-              <UiButton type="submit" variant="primary">Post Update</UiButton>
+              <UiButton type="submit" variant="primary" :loading="busy">Post Update</UiButton>
               <UiButton type="button" variant="secondary" @click="showUpdateForm = null">Cancel</UiButton>
             </div>
           </form>
@@ -243,8 +303,8 @@ const incidentStatusOptions = ['investigating', 'identified', 'monitoring', 'res
       </div>
     </div>
 
-    <p v-if="store.incidentsTotal > (store.incidents?.length ?? 0)" class="mt-3 text-center text-xs" style="color: var(--mnt-text-muted)">
-      Showing {{ store.incidents?.length ?? 0 }} of {{ store.incidentsTotal }} incidents
+    <p v-if="filterState === 'idle' && visibleTotal > visibleIncidents.length" class="mt-3 text-center text-xs" style="color: var(--mnt-text-muted)">
+      Showing {{ visibleIncidents.length }} of {{ visibleTotal }} incidents
     </p>
   </div>
 </template>

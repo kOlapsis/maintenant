@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
-import { apiFetch, apiFetchVoid } from './apiFetch'
-import type { AgentOS } from './agentApi'
+import { apiFetch, apiFetchVoid, isLocalAgent } from './apiFetch'
+import type { AgentOS, AgentOSSupport } from './agentApi'
 
 export interface ImageUpdate {
   id: string
@@ -26,6 +26,8 @@ export interface ImageUpdate {
   status: string
   detected_at: string
   pin_reason?: string
+  major_tag?: string
+  support?: AgentOSSupport
 }
 
 export interface UpdateSummary {
@@ -65,6 +67,16 @@ export interface HostOS {
   os: AgentOS
 }
 
+export interface ImageSupport {
+  container_id: string
+  container_name: string
+  image: string
+  support: AgentOSSupport
+  agent_id?: string | null
+  agent_hostname?: string | null
+  agent_label?: string | null
+}
+
 export interface EolTable {
   source: string
   fetched_at: string
@@ -97,6 +109,8 @@ export interface ContainerUpdateDetail {
   has_breaking_changes: boolean
   tag_include?: string
   tag_exclude?: string
+  major_tag?: string
+  support?: AgentOSSupport
 }
 
 export interface CVEInfo {
@@ -184,8 +198,16 @@ export function fetchHostOS(): Promise<{ hosts: HostOS[]; eol_table: EolTable }>
   return apiFetch(`${API_BASE}/updates/hosts`)
 }
 
-export function fetchContainerUpdate(containerId: string): Promise<ContainerUpdateDetail> {
-  return apiFetch(`${API_BASE}/updates/container/${containerId}`)
+export function fetchImages(): Promise<{ images: ImageSupport[] }> {
+  return apiFetch(`${API_BASE}/updates/images`)
+}
+
+function agentQuery(agentId?: string | null): string {
+  return isLocalAgent(agentId) ? '' : `?agent_id=${encodeURIComponent(agentId!)}`
+}
+
+export function fetchContainerUpdate(containerId: string, agentId?: string | null): Promise<ContainerUpdateDetail> {
+  return apiFetch(`${API_BASE}/updates/container/${containerId}${agentQuery(agentId)}`)
 }
 
 export function triggerScan(): Promise<{ status: string; started_at: string }> {
@@ -205,16 +227,16 @@ export function fetchDigest(): Promise<unknown> {
 }
 
 // Pinning
-export function pinVersion(containerId: string, reason?: string): Promise<PinVersionResponse> {
-  return apiFetch(`${API_BASE}/updates/pin/${containerId}`, {
+export function pinVersion(containerId: string, reason?: string, agentId?: string | null): Promise<PinVersionResponse> {
+  return apiFetch(`${API_BASE}/updates/pin/${containerId}${agentQuery(agentId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason: reason || '' }),
   })
 }
 
-export function unpinVersion(containerId: string): Promise<void> {
-  return apiFetchVoid(`${API_BASE}/updates/pin/${containerId}`, { method: 'DELETE' })
+export function unpinVersion(containerId: string, agentId?: string | null): Promise<void> {
+  return apiFetchVoid(`${API_BASE}/updates/pin/${containerId}${agentQuery(agentId)}`, { method: 'DELETE' })
 }
 
 // Exclusions
@@ -243,8 +265,8 @@ export function fetchCves(filters?: { severity?: string; container_id?: string }
   return apiFetch(`${API_BASE}/cve${qs ? '?' + qs : ''}`)
 }
 
-export function fetchContainerCves(containerId: string): Promise<{ container_id: string; cves: CVEInfo[] }> {
-  return apiFetch(`${API_BASE}/cve/${containerId}`)
+export function fetchContainerCves(containerId: string, agentId?: string | null): Promise<{ container_id: string; cves: CVEInfo[] }> {
+  return apiFetch(`${API_BASE}/cve/${containerId}${agentQuery(agentId)}`)
 }
 
 // Risk

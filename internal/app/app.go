@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -84,13 +85,17 @@ type App struct {
 	downDetector    *alert.DownDetector
 	escalationStore *store.EscalationStore
 	escalationSvc   escalation.Service
+	escalationRun   func(context.Context)
+	stopped         <-chan struct{}
 
 	// HTTP
-	broker        *v1.SSEBroker
-	statusBroker  *v1.SSEBroker
-	router        *v1.Router
-	statusHandler *status.Handler
-	srv           *http.Server
+	broker          *v1.SSEBroker
+	statusBroker    *v1.SSEBroker
+	router          *v1.Router
+	statusHandler   *status.Handler
+	srv             *http.Server
+	endStreams      context.CancelFunc
+	mcpOAuthCleanup func(context.Context)
 
 	// Stores (needed for retention cleanup and reconciliation)
 	alertStore     alert.AlertStore
@@ -104,6 +109,8 @@ type App struct {
 	agentStore     *store.AgentStore
 	agentSessions  extpoint.AgentSessions
 	serveAgents    func(ctx context.Context, cfg extpoint.GRPCConfig) error
+	stopAgents     func(ctx context.Context)
+	stopWriter     context.CancelFunc
 	eolSvc         *eol.Service
 	// shuttingDown suppresses agent-disconnect alerts during graceful shutdown,
 	// where every stream ends at once and would otherwise page for the whole fleet.
@@ -113,6 +120,8 @@ type App struct {
 	// Closed when the retention cleanup has stopped writing. Shutdown waits on
 	// it before closing the database.
 	retentionStopped <-chan struct{}
+
+	background sync.WaitGroup
 
 	// Background services
 	checkEngine    *endpoint.CheckEngine
@@ -697,6 +706,7 @@ func (a *App) wireMultiHost() {
 	})
 	a.agentSessions = mh.Sessions
 	a.serveAgents = mh.Serve
+	a.stopAgents = mh.Stop
 }
 
 func (a *App) wireStatusPage(
@@ -748,7 +758,8 @@ func (a *App) wireStatusPage(
 func (a *App) wireUpdates() *update.ContainerServiceAdapter {
 	registryClient := update.NewRegistryClient()
 	updateScanner := update.NewScanner(registryClient, a.updateStore, a.logger)
-	containerAdapter := update.NewContainerServiceAdapter(a.containerSvc, a.logger)
+	containerAdapter := update.NewContainerServiceAdapter(a.containerSvc, a.logger).
+		WithAgentPlatforms(agentRuntimeResolver{store: a.agentStore})
 	if fetcher := updateDetailsFetcher(a.rt, a.logger); fetcher != nil {
 		containerAdapter.WithDetailsFetcher(fetcher)
 	}
@@ -769,6 +780,7 @@ func (a *App) wireUpdates() *update.ContainerServiceAdapter {
 		Containers: containerAdapter,
 		Logger:     a.logger,
 		Enricher:   updateEnricher,
+		EOL:        a.eolSvc,
 	})
 	return containerAdapter
 }
@@ -814,6 +826,7 @@ func (a *App) wireEscalation(maintenanceStore *store.MaintenanceStoreImpl, chann
 			Logger:     a.logger,
 		})
 		a.escalationSvc = esc.Service
+		a.escalationRun = esc.Run
 		if esc.Escalator != nil {
 			a.alertEngine.SetEscalator(esc.Escalator)
 		}
@@ -872,6 +885,20 @@ func (a *App) warnDefaultAllowedHosts() {
 		"hosts", slices.Sorted(maps.Keys(a.cfg.AllowedHostSet())))
 }
 
+// warnMissingTrustedProxies warns when a public https URL is configured without any trusted proxy.
+func (a *App) warnMissingTrustedProxies() {
+	if proxies, _ := a.cfg.ParseTrustedProxies(); len(proxies) > 0 {
+		return
+	}
+	for _, u := range []string{a.cfg.BaseURL, a.cfg.StatusURL} {
+		if strings.HasPrefix(strings.ToLower(u), "https://") {
+			a.logger.Warn("MAINTENANT_TRUSTED_PROXIES is not set while the public URL is https: behind a reverse proxy, all visitors share one rate limit",
+				"url", u)
+			return
+		}
+	}
+}
+
 // Start begins all background services and the HTTP server.
 // It blocks until ctx is canceled, then performs a graceful shutdown.
 func (a *App) Start(ctx context.Context) error {
@@ -892,6 +919,7 @@ func (a *App) Start(ctx context.Context) error {
 		defer func() { _ = ln.Close() }()
 		httpLn = ln
 		a.warnDefaultAllowedHosts()
+		a.warnMissingTrustedProxies()
 	}
 
 	// Derived so an early return (e.g. a failed gRPC listener below) cancels every
@@ -899,11 +927,14 @@ func (a *App) Start(ctx context.Context) error {
 	// the caller's own context is cancelled.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	a.stopped = ctx.Done()
 
-	a.db.StartWriter(ctx)
+	// Outlives ctx: Shutdown stops it only once the agent streams can no longer write.
+	writerCtx, stopWriter := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopWriter()
+	a.stopWriter = stopWriter
+	a.db.StartWriter(writerCtx)
 
-	// Registered after the writer starts: on SQLite every write goes through it.
-	a.startInstanceHeartbeat(ctx)
 	a.startStorageSupervisor(ctx)
 
 	if a.licenseMgr != nil {
@@ -915,7 +946,13 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 
+	// Registered after the writer starts: on SQLite every write goes through it.
+	a.startInstanceHeartbeat(ctx)
+
 	a.alertEngine.Start(ctx)
+	if a.escalationRun != nil {
+		a.background.Go(func() { a.escalationRun(ctx) })
+	}
 	// Runs here too so DB-backed monitors are swept even without a container runtime.
 	go a.pruneOrphanAlerts(ctx)
 
@@ -923,7 +960,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.endpointSvc.Start(ctx)
 	a.heartbeatSvc.StartDeadlineChecker(ctx)
 	if !a.cfg.DemoMode {
-		a.outboundSvc.Start(ctx)
+		a.background.Go(func() { a.outboundSvc.Start(ctx) })
 	}
 
 	// Telemetry: best-effort. Self-exits on ctx cancellation; panics are
@@ -943,22 +980,22 @@ func (a *App) Start(ctx context.Context) error {
 
 	// Sustained container downtime (opt-in via MAINTENANT_CONTAINER_DOWN_AFTER).
 	if a.downDetector != nil {
-		go a.startContainerDownCheck(ctx)
+		a.background.Go(func() { a.startContainerDownCheck(ctx) })
 	}
 
 	if a.scorer != nil && a.scorer.Threshold() > 0 {
-		go a.startPostureCheck(ctx)
+		a.background.Go(func() { a.startPostureCheck(ctx) })
 	}
 
 	a.startOSEOL(ctx)
 
 	a.seedRestartAlertTracking(ctx)
-	go a.containerSvc.RunRestartRecoveryLoop(ctx)
+	a.background.Go(func() { a.containerSvc.RunRestartRecoveryLoop(ctx) })
 	a.seedKubernetesAlertTracking(ctx)
 
 	// Swarm context recheck (60s) — detects swarm activation/deactivation.
 	if a.swarmDetector != nil {
-		go a.startSwarmRecheck(ctx)
+		a.background.Go(func() { a.startSwarmRecheck(ctx) })
 	}
 
 	// Retention cleanup
@@ -969,10 +1006,15 @@ func (a *App) Start(ctx context.Context) error {
 	a.startRuntimeSupervisor(ctx)
 
 	if err := a.startAgentServer(ctx); err != nil {
+		cancel()
+		_ = a.Shutdown()
 		return err
 	}
 
 	a.startMCPSocket(ctx)
+	if a.mcpOAuthCleanup != nil {
+		a.background.Go(func() { a.mcpOAuthCleanup(ctx) })
+	}
 	a.startHTTPServer(httpLn)
 
 	// Wait for shutdown
@@ -1000,7 +1042,7 @@ func (a *App) enforceModeGate() error {
 func (a *App) startWebhookObserver(ctx context.Context) {
 	webhookObserverCh := make(chan v1.SSEEvent, 64)
 	a.broker.AddObserver(webhookObserverCh)
-	go func() {
+	a.background.Go(func() {
 		for {
 			select {
 			case <-ctx.Done():
@@ -1012,7 +1054,7 @@ func (a *App) startWebhookObserver(ctx context.Context) {
 				a.webhookDispatcher.HandleEvent(ctx, evt.Type, evt.Data)
 			}
 		}
-	}()
+	})
 }
 
 // startBackgroundServices starts the loops that always run, regardless of runtime availability.
@@ -1022,13 +1064,13 @@ func (a *App) startBackgroundServices(ctx context.Context) {
 	go a.subscribeRL.Start(ctx)
 	go a.pingRL.Start(ctx)
 	go a.pingTokenRL.Start(ctx)
-	go a.resourceSvc.Start(ctx)
-	go a.certSvc.Start(ctx)
+	a.background.Go(func() { a.resourceSvc.Start(ctx) })
+	a.background.Go(func() { a.certSvc.Start(ctx) })
 	if a.maintScheduler != nil {
-		go a.maintScheduler.Start(ctx)
+		a.background.Go(func() { a.maintScheduler.Start(ctx) })
 	}
-	go a.subscriberSvc.Start(ctx)
-	go a.updateSvc.Start(ctx)
+	a.background.Go(func() { a.subscriberSvc.Start(ctx) })
+	a.background.Go(func() { a.updateSvc.Start(ctx) })
 }
 
 // startAgentWatchers starts the agent session ring-buffer tick and stale watcher.
@@ -1040,7 +1082,7 @@ func (a *App) startAgentWatchers(ctx context.Context) {
 	if threshold == 0 {
 		threshold = 60 * time.Second
 	}
-	a.agentSessions.StartWatchers(ctx, threshold, a.agentStore.StaleAgents)
+	a.background.Go(func() { a.agentSessions.StartWatchers(ctx, threshold, a.agentStore.StaleAgents) })
 }
 
 // startEnrollmentTokenGC purges unconsumed enrollment tokens older than 7 days, every hour.
@@ -1048,7 +1090,7 @@ func (a *App) startEnrollmentTokenGC(ctx context.Context) {
 	if a.agentStore == nil {
 		return
 	}
-	go func() {
+	a.background.Go(func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {
@@ -1061,7 +1103,7 @@ func (a *App) startEnrollmentTokenGC(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // startAgentServer serves the agent gRPC server where multi-host is open, then schedules the embedded agent.
@@ -1096,9 +1138,12 @@ func (a *App) startAgentServer(ctx context.Context) error {
 
 func (a *App) startMCPSocket(ctx context.Context) {
 	if a.cfg.Mode != "agent" && (a.cfg.MCP.Enabled || a.cfg.MCP.Socket) {
-		if err := mcp.ServeSocket(ctx, a.mcpServer, mcp.SocketPath(a.cfg.DBPath), a.logger); err != nil {
+		wait, err := mcp.ServeSocket(ctx, a.mcpServer, mcp.SocketPath(a.cfg.DBPath), a.logger)
+		if err != nil {
 			a.logger.Warn("local MCP socket unavailable, --mcp-stdio cannot reach this instance", "error", err)
+			return
 		}
+		a.background.Go(wait)
 	} else if a.cfg.Mode != "agent" {
 		a.logger.Info("local MCP socket not served", "enable", "MAINTENANT_MCP=true or MAINTENANT_MCP_SOCKET=true")
 	}
@@ -1120,37 +1165,30 @@ func (a *App) startHTTPServer(httpLn net.Listener) {
 	}
 }
 
+var shutdownGrace = 10 * time.Second
+
 // Shutdown performs a graceful shutdown of all services.
 func (a *App) Shutdown() error {
 	a.shuttingDown.Store(true)
 	a.logger.Info("shutting down maintenant")
 
-	a.endpointSvc.Stop()
-	a.logger.Info("endpoint check engine stopped")
-
 	// 10s shutdown grace covers the SHM SDK's 10s HTTP timeout in flight,
 	// so an in-progress telemetry snapshot does not extend the deadline (FR-011).
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	httpCtx, cancelHTTP := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelHTTP()
 
-	if err := a.srv.Shutdown(shutdownCtx); err != nil {
+	a.endStreams()
+	if err := a.srv.Shutdown(httpCtx); err != nil {
 		a.logger.Error("HTTP server shutdown error", "error", err)
 	}
 
-	if a.licenseMgr != nil {
-		a.licenseMgr.Stop()
-	}
+	// A grace of its own: a slow HTTP drain must not leave the rest an expired context.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
 
-	// Drop this instance's row before closing: a clean restart must not see
-	// its own previous run as a peer until the stale purge catches up.
-	if a.instanceStore != nil {
-		if err := a.instanceStore.Deregister(shutdownCtx, a.instanceID); err != nil {
-			a.logger.Warn("instance deregistration failed, a restart may report itself as a peer until the stale purge runs",
-				"error", err)
-		}
+	if a.stopAgents != nil {
+		a.stopAgents(shutdownCtx)
 	}
-
-	_ = a.rt.Close()
 
 	// The cleanup deletes in batches and only notices the cancellation between
 	// them, so closing the database under it would abort a pass mid-write.
@@ -1164,10 +1202,59 @@ func (a *App) Shutdown() error {
 		}
 	}
 
+	a.waitBackground(shutdownCtx)
+	if err := a.notifier.Wait(shutdownCtx); err != nil {
+		a.logger.Warn("alert notifier still sending at shutdown, closing the database anyway")
+	}
+	_ = a.rt.Close()
+
+	a.stopWriter()
+	if err := a.db.Writer().Wait(shutdownCtx); err != nil {
+		a.logger.Warn("database writer still writing at shutdown, closing the database anyway")
+	}
+
+	// Drop this instance's row before closing: a clean restart must not see
+	// its own previous run as a peer until the stale purge catches up.
+	if a.instanceStore != nil {
+		deregisterCtx, cancelDeregister := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelDeregister()
+		if err := a.instanceStore.Deregister(deregisterCtx, a.instanceID); err != nil {
+			a.logger.Warn("instance deregistration failed, a restart may report itself as a peer until the stale purge runs",
+				"error", err)
+		}
+	}
+
 	_ = a.db.Close()
 
 	a.logger.Info("maintenant stopped")
 	return nil
+}
+
+// waitBackground waits for the loops started with a.background, the Swarm manager's loops and the goroutines of the services, until ctx expires.
+func (a *App) waitBackground(ctx context.Context) {
+	stopped := make(chan struct{})
+	go func() {
+		a.background.Wait()
+		if m := a.swarmMgr.Load(); m != nil {
+			m.loops.Wait()
+		}
+		if a.licenseMgr != nil {
+			a.licenseMgr.Stop()
+		}
+		a.endpointSvc.Stop()
+		a.heartbeatSvc.Wait()
+		a.updateSvc.Wait()
+		a.alertEngine.Wait()
+		a.statusSvc.Wait() // after every alert producer
+		a.subscriberSvc.Wait()
+		a.telemetrySvc.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		a.logger.Warn("background loops still running at shutdown, closing the database anyway")
+	}
 }
 
 // startEmbeddedAgent launches a local agent goroutine connecting to the local gRPC endpoint.
@@ -1203,7 +1290,7 @@ func (a *App) startEmbeddedAgent(ctx context.Context) {
 		SpoolMaxAgeSeconds:  a.cfg.MultiHost.AgentSpoolMaxAgeSeconds,
 	}
 
-	go func() {
+	a.background.Go(func() {
 		if !id.Registered {
 			cleartext, hash, tokenID, prefix, err := agent.NewToken()
 			if err != nil {
@@ -1233,7 +1320,7 @@ func (a *App) startEmbeddedAgent(ctx context.Context) {
 		if err := agent.Run(ctx, agentCfg, a.logger.With("component", "embedded-agent")); err != nil && !errors.Is(err, context.Canceled) {
 			a.logger.Error("embedded agent exited", "err", err)
 		}
-	}()
+	})
 
 	a.logger.Info("embedded agent scheduled", "grpc_url", grpcURL)
 }

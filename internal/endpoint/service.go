@@ -30,6 +30,8 @@ var (
 	ErrCheckInProgress = errors.New("a check is already running for this endpoint")
 )
 
+const manualCheckRecordTimeout = 10 * time.Second
+
 // LicenseChecker determines license-gated capabilities for endpoints.
 type LicenseChecker interface {
 	CanCreateEndpoint(currentCount int) bool
@@ -75,9 +77,15 @@ type Service struct {
 	onEndpointRemoved EndpointRemovedCallback
 	ctx               context.Context
 	limitMu           sync.Mutex
+	life              context.Context
+	end               context.CancelFunc
+	runMu             sync.Mutex // no Add once Stop has begun
+	running           sync.WaitGroup
 
 	// manualChecks holds the endpoint ids with an on-demand check in flight.
 	manualChecks sync.Map
+
+	agentStopped sync.Map // agentContainerKey of the agent containers known as stopped
 }
 
 // NewService creates a new endpoint service with all dependencies.
@@ -95,6 +103,7 @@ func NewService(d Deps) *Service {
 	if lc == nil {
 		lc = DefaultLicenseChecker{}
 	}
+	life, end := context.WithCancel(context.Background())
 	return &Service{
 		store:             d.Store,
 		engine:            d.Engine,
@@ -103,6 +112,8 @@ func NewService(d Deps) *Service {
 		onEvent:           d.EventCallback,
 		alertCallback:     d.AlertCallback,
 		onEndpointRemoved: d.EndpointRemovedCallback,
+		life:              life,
+		end:               end,
 	}
 }
 
@@ -127,7 +138,7 @@ func (s *Service) Start(ctx context.Context) {
 	s.ctx = ctx
 	s.limitMu.Unlock()
 	s.applyLimitLogged(ctx)
-	go func() {
+	s.running.Go(func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
@@ -138,7 +149,7 @@ func (s *Service) Start(ctx context.Context) {
 				s.applyLimitLogged(ctx)
 			}
 		}
-	}()
+	})
 	eps, err := s.store.ListEndpoints(ctx, ListEndpointsOpts{Source: string(SourceStandalone)})
 	if err != nil {
 		s.logger.Error("load standalone endpoints", "error", err)
@@ -149,8 +160,12 @@ func (s *Service) Start(ctx context.Context) {
 	}
 }
 
-// Stop shuts down the check engine.
+// Stop cancels the manual checks, waits for them and for the slot allocation loop, which ends with the context of Start, then shuts down the check engine.
 func (s *Service) Stop() {
+	s.runMu.Lock()
+	s.end()
+	s.runMu.Unlock()
+	s.running.Wait()
 	s.engine.Stop()
 }
 
@@ -341,6 +356,16 @@ func (s *Service) CheckNow(ctx context.Context, endpointID string) (*Endpoint, e
 	}
 	defer s.manualChecks.Delete(endpointID)
 
+	s.runMu.Lock()
+	if err := s.life.Err(); err != nil {
+		s.runMu.Unlock()
+		return nil, fmt.Errorf("endpoint service stopped: %w", err)
+	}
+	s.running.Add(1)
+	s.runMu.Unlock()
+	defer s.running.Done()
+	ctx = s.life
+
 	var result CheckResult
 	switch ep.EndpointType {
 	case TypeHTTP:
@@ -350,23 +375,37 @@ func (s *Service) CheckNow(ctx context.Context, endpointID string) (*Endpoint, e
 	default:
 		return nil, fmt.Errorf("unsupported endpoint type %q", ep.EndpointType)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("endpoint service stopped: %w", err)
+	}
 
 	s.logger.Info("endpoint: on-demand check", "endpoint_id", endpointID,
 		"target", ep.Target, "success", result.Success)
-	s.ProcessCheckResult(ctx, endpointID, result)
+	recordCtx, cancel := context.WithTimeout(ctx, manualCheckRecordTimeout)
+	defer cancel()
+	s.ProcessCheckResult(recordCtx, endpointID, result)
 
-	return s.store.GetEndpointByID(ctx, endpointID)
+	return s.store.GetEndpointByID(recordCtx, endpointID)
 }
 
 // ProcessCheckResult handles a check result: updates the endpoint state and persists the result.
 func (s *Service) ProcessCheckResult(ctx context.Context, endpointID string, result CheckResult) {
+	if err := s.applyCheckResult(ctx, endpointID, result); err != nil {
+		s.logger.Error("process check result", "endpoint_id", endpointID, "error", err)
+	}
+}
+
+func (s *Service) applyCheckResult(ctx context.Context, endpointID string, result CheckResult) error {
 	ep, err := s.store.GetEndpointByID(ctx, endpointID)
-	if err != nil || ep == nil {
-		s.logger.Error("get endpoint for check result", "endpoint_id", endpointID, "error", err)
-		return
+	if err != nil {
+		return fmt.Errorf("get endpoint for check result: %w", err)
+	}
+	if ep == nil {
+		s.logger.Error("get endpoint for check result", "endpoint_id", endpointID, "error", "not found")
+		return nil
 	}
 	if ep.Limited {
-		return
+		return nil
 	}
 
 	// A replayed probe is history: it feeds uptime, but the live status, the
@@ -376,9 +415,9 @@ func (s *Service) ProcessCheckResult(ctx context.Context, endpointID string, res
 	// broken stream.
 	if result.Replayed {
 		if _, err := s.store.InsertCheckResult(ctx, &result); err != nil {
-			s.logger.Error("insert replayed check result", "endpoint_id", endpointID, "error", err)
+			return fmt.Errorf("insert replayed check result: %w", err)
 		}
-		return
+		return nil
 	}
 
 	previousStatus := ep.Status
@@ -392,14 +431,15 @@ func (s *Service) ProcessCheckResult(ctx context.Context, endpointID string, res
 		ep.ConsecutiveSuccesses = 0
 	}
 
+	var storeErr error
 	if err := s.store.UpdateCheckResult(ctx, endpointID, newStatus, ep.AlertState,
 		ep.ConsecutiveFailures, ep.ConsecutiveSuccesses,
 		result.ResponseTimeMs, result.HTTPStatus, result.ErrorMessage); err != nil {
-		s.logger.Error("update check result on endpoint", "endpoint_id", endpointID, "error", err)
+		storeErr = errors.Join(storeErr, fmt.Errorf("update check result on endpoint: %w", err))
 	}
 
 	if _, err := s.store.InsertCheckResult(ctx, &result); err != nil {
-		s.logger.Error("insert check result", "endpoint_id", endpointID, "error", err)
+		storeErr = errors.Join(storeErr, fmt.Errorf("insert check result: %w", err))
 	}
 
 	s.logger.Debug("endpoint: check result processed", "endpoint_id", endpointID, "target", ep.Target, "success", result.Success, "response_time_ms", result.ResponseTimeMs, "status", string(newStatus))
@@ -444,6 +484,7 @@ func (s *Service) ProcessCheckResult(ctx context.Context, endpointID string, res
 			}
 		}
 	}
+	return storeErr
 }
 
 // HandleContainerStop pauses checks and sets endpoints to unknown for a stopped container.
@@ -457,21 +498,29 @@ func (s *Service) HandleContainerStop(ctx context.Context, externalID string) {
 	for _, ep := range endpoints {
 		s.logger.Debug("endpoint: pausing check for stopped container", "endpoint_id", ep.ID)
 		s.engine.RemoveEndpoint(ep.ID)
-		if err := s.store.UpdateCheckResult(ctx, ep.ID, StatusUnknown, ep.AlertState,
-			ep.ConsecutiveFailures, ep.ConsecutiveSuccesses,
-			0, nil, "container stopped"); err != nil {
-			s.logger.Error("set endpoint unknown on container stop", "endpoint_id", ep.ID, "error", err)
-		}
-		s.emitEvent(event.EndpointStatusChanged, map[string]interface{}{
-			"endpoint_id":     ep.ID,
-			"container_name":  ep.ContainerName,
-			"target":          ep.Target,
-			"previous_status": string(ep.Status),
-			"new_status":      string(StatusUnknown),
-			"error":           "container stopped",
-			"timestamp":       time.Now(),
-		})
+		s.setContainerStopped(ctx, ep)
 	}
+}
+
+func (s *Service) setContainerStopped(ctx context.Context, ep *Endpoint) {
+	if err := s.store.UpdateCheckResult(ctx, ep.ID, StatusUnknown, ep.AlertState,
+		ep.ConsecutiveFailures, ep.ConsecutiveSuccesses,
+		0, nil, "container stopped"); err != nil {
+		s.logger.Error("set endpoint unknown on container stop", "endpoint_id", ep.ID, "error", err)
+	}
+	data := map[string]interface{}{
+		"endpoint_id":     ep.ID,
+		"container_name":  ep.ContainerName,
+		"target":          ep.Target,
+		"previous_status": string(ep.Status),
+		"new_status":      string(StatusUnknown),
+		"error":           "container stopped",
+		"timestamp":       time.Now(),
+	}
+	if !probedLocally(ep.AgentID) {
+		data["agent_id"] = ep.AgentID
+	}
+	s.emitEvent(event.EndpointStatusChanged, data)
 }
 
 // HandleContainerStart re-syncs endpoint labels and resumes checks when a container starts.

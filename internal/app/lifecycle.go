@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"reflect"
 	"time"
 
 	"github.com/kolapsis/maintenant/internal/agent"
+	"github.com/kolapsis/maintenant/internal/alert"
 	v1 "github.com/kolapsis/maintenant/internal/api/v1"
 	"github.com/kolapsis/maintenant/internal/container"
 	"github.com/kolapsis/maintenant/internal/docker"
@@ -25,7 +27,7 @@ import (
 
 // localTopologyReconcileInterval is how often the server re-snapshots its own
 // runtime's topology into the per-agent store under the LocalAgent id.
-const localTopologyReconcileInterval = 30 * time.Second
+var localTopologyReconcileInterval = 30 * time.Second
 
 // Bounds of the delay between two attempts to reach a runtime whose Connect gives up.
 const (
@@ -47,7 +49,7 @@ func (a *App) pruneOrphanAlerts(ctx context.Context) {
 		switch al.EntityType {
 		case "container":
 			c, err := a.containerSvc.GetContainer(ctx, al.EntityID)
-			orphan = err != nil || c == nil
+			orphan = err == nil && c == nil
 		case "agent":
 			_, err := a.agentStore.Get(ctx, al.EntityID)
 			orphan = errors.Is(err, agent.ErrAgentNotFound)
@@ -68,7 +70,7 @@ func (a *App) pruneOrphanAlerts(ctx context.Context) {
 	}
 }
 
-// seedRestartAlertTracking hands the containers with an open restart_loop alert to the recovery loop.
+// seedRestartAlertTracking hands the containers with an open restart_loop alert to the recovery loop, and an open posture alert to the scorer.
 func (a *App) seedRestartAlertTracking(ctx context.Context) {
 	activeAlerts, err := a.alertStore.ListActiveAlerts(ctx)
 	if err != nil {
@@ -79,6 +81,9 @@ func (a *App) seedRestartAlertTracking(ctx context.Context) {
 	for _, al := range activeAlerts {
 		if al.EntityType == "container" && al.AlertType == restartLoopAlertType {
 			ids = append(ids, al.EntityID)
+		}
+		if a.scorer != nil && al.AlertType == alert.AlertTypePostureThreshold {
+			a.scorer.ResumeBelowThreshold()
 		}
 	}
 	a.containerSvc.TrackRestartAlerts(ids)
@@ -163,12 +168,12 @@ func (a *App) reconcile(ctx context.Context) {
 func (a *App) startEventStream(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	eventCh := a.rt.StreamEvents(ctx)
-	go func() {
+	a.background.Go(func() {
 		defer close(done)
 		for evt := range eventCh {
 			a.dispatchRuntimeEvent(ctx, evt)
 		}
-	}()
+	})
 	return done
 }
 
@@ -180,7 +185,7 @@ func (a *App) dispatchRuntimeEvent(ctx context.Context, evt runtime.RuntimeEvent
 		if m != nil {
 			m.events.ProcessEvent(ctx, evt)
 			if evt.ResourceType == runtime.ResourceService && evt.Action == "update" {
-				go m.updateTracker.CheckService(ctx, evt.ExternalID)
+				a.background.Go(func() { m.updateTracker.CheckService(ctx, evt.ExternalID) })
 			}
 		}
 		return
@@ -216,7 +221,9 @@ func (a *App) dispatchRuntimeEvent(ctx context.Context, evt runtime.RuntimeEvent
 		a.certSvc.SyncFromLabels(ctx, evt.ExternalID, evt.Labels)
 
 		if dr, ok := a.rt.(*docker.Runtime); ok {
-			go ScanContainerSecurity(ctx, dr, a.containerSvc, a.securitySvc, evt.ExternalID, a.logger)
+			a.background.Go(func() {
+				ScanContainerSecurity(ctx, dr, a.containerSvc, a.securitySvc, evt.ExternalID, a.logger)
+			})
 		}
 	case "stop", "die":
 		a.endpointSvc.HandleContainerStop(ctx, evt.ExternalID)
@@ -296,11 +303,34 @@ func (a *App) startContainerDownCheck(ctx context.Context) {
 	}
 }
 
+var containerReconcileInterval = 30 * time.Second
+
+// startContainerReconcile re-aligns the stored local containers with the runtime every tick, for one connection cycle.
+func (a *App) startContainerReconcile(ctx context.Context, until <-chan struct{}) {
+	ticker := time.NewTicker(containerReconcileInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-until:
+			return
+		case <-ticker.C:
+			rctx, cancel := context.WithTimeout(ctx, containerReconcileInterval)
+			if err := a.containerSvc.Reconcile(rctx, a.rt); err != nil {
+				a.logger.Warn("container reconcile failed", "error", err)
+			}
+			cancel()
+		}
+	}
+}
+
 // startKubernetesReconcile periodically snapshots the server's own Kubernetes
 // runtime into the per-agent store under the LocalAgent id, so the store-backed
 // Workloads/Pods/Nodes views reflect the local cluster the same way they reflect
 // remote agents. It runs for one connection cycle and stops when until closes.
 func (a *App) startKubernetesReconcile(ctx context.Context, src kubernetes.SnapshotSource, until <-chan struct{}) {
+	var announced *kubernetes.TopologySnapshot
 	reconcile := func() {
 		snap, err := kubernetes.SnapshotFromRuntime(ctx, src)
 		if err != nil {
@@ -309,6 +339,9 @@ func (a *App) startKubernetesReconcile(ctx context.Context, src kubernetes.Snaps
 		}
 		if err := a.k8sIngest.Reconcile(ctx, uid.LocalAgent, snap); err != nil {
 			a.logger.Warn("local kubernetes reconcile: store failed", "error", err)
+		} else if announced == nil || !reflect.DeepEqual(*announced, snap) {
+			announced = &snap
+			a.broker.Broadcast(v1.SSEEvent{Type: "kubernetes.topology_changed", Data: map[string]any{"agent_id": uid.LocalAgent}})
 		}
 		a.k8sAlerts.Check(snap)
 		if exposures, ok := a.rt.(serviceExposureSource); ok {
@@ -416,50 +449,39 @@ func (a *App) startRetentionCleanup(ctx context.Context) {
 		},
 	})
 
-	// Alert retention cleanup (90 days)
-	go func() {
-		ticker := time.NewTicker(24 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				before := time.Now().Add(-90 * 24 * time.Hour)
-				deleted, err := a.alertStore.DeleteInactiveAlertsOlderThan(ctx, before)
-				if err != nil {
-					a.logger.Error("alert retention cleanup failed", "error", err)
-				} else if deleted > 0 {
-					a.logger.Info("alert retention cleanup", "deleted", deleted)
-				}
-			}
-		}
-	}()
-
-	// Update retention cleanup (30 days)
-	go func() {
-		ticker := time.NewTicker(24 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				before := time.Now().Add(-30 * 24 * time.Hour)
-				deleted, err := a.updateStore.CleanupExpired(ctx, before)
-				if err != nil {
-					a.logger.Error("update retention cleanup failed", "error", err)
-				} else if deleted > 0 {
-					a.logger.Info("update retention cleanup", "deleted", deleted)
-				}
-			}
-		}
-	}()
+	a.startDailyPurges(ctx)
 
 	// Escalation run retention (90 days, nightly at 03:00).
 	if a.escalationSvc != nil {
-		go a.escalationSvc.RunRetentionLoop(ctx)
+		a.background.Go(func() { a.escalationSvc.RunRetentionLoop(ctx) })
 	}
+}
+
+// startDailyPurges deletes inactive alerts older than 90 days and update scans older than 30 days, at start and then every 24 hours.
+func (a *App) startDailyPurges(ctx context.Context) {
+	a.background.Go(func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for ctx.Err() == nil {
+			deleted, err := a.alertStore.DeleteInactiveAlertsOlderThan(ctx, time.Now().Add(-90*24*time.Hour))
+			if err != nil {
+				a.logger.Error("alert retention cleanup failed", "error", err)
+			} else if deleted > 0 {
+				a.logger.Info("alert retention cleanup", "deleted", deleted)
+			}
+			deleted, err = a.updateStore.CleanupExpired(ctx, time.Now().Add(-30*24*time.Hour))
+			if err != nil {
+				a.logger.Error("update retention cleanup failed", "error", err)
+			} else if deleted > 0 {
+				a.logger.Info("update retention cleanup", "deleted", deleted)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	})
 }
 
 // startSwarmRecheck re-reads the Swarm state every 60 seconds, and as soon as
@@ -587,11 +609,12 @@ func (a *App) activateSwarm(ctx context.Context, dr *docker.Runtime) {
 func (a *App) wireContainerMonitoring(ctx context.Context) <-chan struct{} {
 	a.reconcile(ctx)
 	streamDone := a.startEventStream(ctx)
+	a.background.Go(func() { a.startContainerReconcile(ctx, streamDone) })
 	if a.swarmDetector != nil {
 		a.requestSwarmRecheck()
 	}
 	if src, ok := a.rt.(kubernetes.SnapshotSource); ok {
-		go a.startKubernetesReconcile(ctx, src, streamDone)
+		a.background.Go(func() { a.startKubernetesReconcile(ctx, src, streamDone) })
 	}
 	return streamDone
 }
@@ -616,14 +639,14 @@ func (a *App) startRuntimeSupervisor(ctx context.Context) {
 
 	if a.rt.IsConnected() {
 		// Comportement nominal : câblage immédiat + supervision de fond.
-		go func() {
+		a.background.Go(func() {
 			streamDone := a.wireContainerMonitoring(ctx)
 			a.supervisorLoop(ctx, streamDone, retry.New(runtimeRetryMin, runtimeRetryMax, 0))
-		}()
+		})
 	} else {
 		// Dégradé au boot : reconnexion de fond.
 		a.logger.Info("container runtime unavailable, monitoring suspended", "runtime", a.rt.Name())
-		go a.supervisorLoop(ctx, nil, retry.New(runtimeRetryMin, runtimeRetryMax, 0))
+		a.background.Go(func() { a.supervisorLoop(ctx, nil, retry.New(runtimeRetryMin, runtimeRetryMax, 0)) })
 	}
 }
 

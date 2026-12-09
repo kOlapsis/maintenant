@@ -21,7 +21,7 @@ type mockCertReader struct {
 	certs map[string][]security.CertificateInfo
 }
 
-func (m *mockCertReader) CertificatesByContainer(_ context.Context, _ []string) (map[string][]security.CertificateInfo, error) {
+func (m *mockCertReader) CertificatesByContainer(_ context.Context, _ []security.ContainerInfo) (map[string][]security.CertificateInfo, error) {
 	return m.certs, nil
 }
 
@@ -29,7 +29,7 @@ type mockCVEReader struct {
 	cves map[string][]security.CVEInfo
 }
 
-func (m *mockCVEReader) ListCVEsForContainer(_ context.Context, containerExternalID string) ([]security.CVEInfo, error) {
+func (m *mockCVEReader) ListCVEsForContainer(_ context.Context, _, containerExternalID string) ([]security.CVEInfo, error) {
 	return m.cves[containerExternalID], nil
 }
 
@@ -37,7 +37,7 @@ type mockCVEEvalReader struct {
 	states map[string]string
 }
 
-func (m *mockCVEEvalReader) GetCVEEvaluation(_ context.Context, containerExternalID string) (*security.CVEEvaluationInfo, error) {
+func (m *mockCVEEvalReader) GetCVEEvaluation(_ context.Context, _, containerExternalID string) (*security.CVEEvaluationInfo, error) {
 	state, ok := m.states[containerExternalID]
 	if !ok {
 		return nil, nil
@@ -49,7 +49,7 @@ type mockUpdateReader struct {
 	updates map[string][]security.UpdateInfo
 }
 
-func (m *mockUpdateReader) UpdatesByContainer(_ context.Context, _ []string) (map[string][]security.UpdateInfo, error) {
+func (m *mockUpdateReader) UpdatesByContainer(_ context.Context, _ []security.ContainerInfo) (map[string][]security.UpdateInfo, error) {
 	return m.updates, nil
 }
 
@@ -65,7 +65,7 @@ func (m *mockAckStore) DeleteAcknowledgment(_ context.Context, _ string) error {
 	return nil
 }
 
-func (m *mockAckStore) ListAcknowledgments(_ context.Context, _ string) ([]*security.RiskAcknowledgment, error) {
+func (m *mockAckStore) ListAcknowledgments(_ context.Context, _, _ string) ([]*security.RiskAcknowledgment, error) {
 	return nil, nil
 }
 
@@ -73,7 +73,7 @@ func (m *mockAckStore) GetAcknowledgment(_ context.Context, _ string) (*security
 	return nil, nil
 }
 
-func (m *mockAckStore) IsAcknowledged(_ context.Context, containerExternalID, findingType, findingKey string) (bool, error) {
+func (m *mockAckStore) IsAcknowledged(_ context.Context, _, containerExternalID, findingType, findingKey string) (bool, error) {
 	if m.acks == nil {
 		return false, nil
 	}
@@ -190,37 +190,70 @@ func TestScoreUpdates(t *testing.T) {
 		name          string
 		updates       []security.UpdateInfo
 		expectedScore int
+		expectedCount int
+		expectedText  string
 	}{
 		{
 			name:          "up to date",
 			updates:       nil,
 			expectedScore: 100,
+			expectedText:  "all images up to date",
 		},
 		{
-			name:          "one major",
-			updates:       []security.UpdateInfo{{UpdateType: "major"}},
+			name:          "one critical",
+			updates:       []security.UpdateInfo{{RiskScore: 81}},
 			expectedScore: 75,
+			expectedCount: 1,
+			expectedText:  "1 critical",
 		},
 		{
-			name:          "one minor",
-			updates:       []security.UpdateInfo{{UpdateType: "minor"}},
+			name:          "one recommended at the lower bound",
+			updates:       []security.UpdateInfo{{RiskScore: 31}},
 			expectedScore: 90,
+			expectedCount: 1,
+			expectedText:  "1 recommended",
+		},
+		{
+			name:          "recommended at the upper bound",
+			updates:       []security.UpdateInfo{{RiskScore: 80}},
+			expectedScore: 90,
+			expectedCount: 1,
+			expectedText:  "1 recommended",
+		},
+		{
+			name:          "available costs nothing",
+			updates:       []security.UpdateInfo{{RiskScore: 30}, {RiskScore: 5}},
+			expectedScore: 100,
+			expectedCount: 2,
+			expectedText:  "2 available",
 		},
 		{
 			name: "mixed",
 			updates: []security.UpdateInfo{
-				{UpdateType: "major"},
-				{UpdateType: "minor"},
-				{UpdateType: "patch"},
+				{RiskScore: 90},
+				{RiskScore: 45},
+				{RiskScore: 40},
+				{RiskScore: 5},
 			},
-			expectedScore: 60,
+			expectedScore: 55,
+			expectedCount: 4,
+			expectedText:  "1 critical, 2 recommended, 1 available",
+		},
+		{
+			name:          "floor at zero",
+			updates:       []security.UpdateInfo{{RiskScore: 100}, {RiskScore: 95}, {RiskScore: 90}, {RiskScore: 85}, {RiskScore: 81}},
+			expectedScore: 0,
+			expectedCount: 5,
+			expectedText:  "5 critical",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			score, _, _ := scoreUpdates(tt.updates)
+			score, count, summary := scoreUpdates(tt.updates)
 			assert.Equal(t, tt.expectedScore, score)
+			assert.Equal(t, tt.expectedCount, count)
+			assert.Equal(t, tt.expectedText, summary)
 		})
 	}
 }
@@ -267,21 +300,49 @@ func TestScoreImageAge(t *testing.T) {
 	}{
 		{
 			name:          "no published_at",
-			updates:       []security.UpdateInfo{{UpdateType: "minor"}},
+			updates:       []security.UpdateInfo{{RiskScore: 40}},
 			expectedScore: 50,
 		},
 		{
 			name: "recent image",
 			updates: []security.UpdateInfo{
-				{PublishedAt: timePtr(time.Now().Add(-10 * 24 * time.Hour))},
+				{RiskScore: 40, PublishedAt: timePtr(time.Now().Add(-10 * 24 * time.Hour))},
 			},
 			expectedScore: 100,
 		},
 		{
 			name: "old image",
 			updates: []security.UpdateInfo{
-				{PublishedAt: timePtr(time.Now().Add(-200 * 24 * time.Hour))},
+				{RiskScore: 40, PublishedAt: timePtr(time.Now().Add(-200 * 24 * time.Hour))},
 			},
+		},
+		{
+			name: "old available update alone",
+			updates: []security.UpdateInfo{
+				{RiskScore: 30, PublishedAt: timePtr(time.Now().Add(-300 * 24 * time.Hour))},
+			},
+			expectedScore: 100,
+		},
+		{
+			name:          "undated available update alone",
+			updates:       []security.UpdateInfo{{RiskScore: 10}},
+			expectedScore: 100,
+		},
+		{
+			name: "old available update beside a recent recommended one",
+			updates: []security.UpdateInfo{
+				{RiskScore: 10, PublishedAt: timePtr(time.Now().Add(-300 * 24 * time.Hour))},
+				{RiskScore: 31, PublishedAt: timePtr(time.Now().Add(-10 * 24 * time.Hour))},
+			},
+			expectedScore: 100,
+		},
+		{
+			name: "old available update beside an undated recommended one",
+			updates: []security.UpdateInfo{
+				{RiskScore: 10, PublishedAt: timePtr(time.Now().Add(-300 * 24 * time.Hour))},
+				{RiskScore: 50},
+			},
+			expectedScore: 50,
 		},
 	}
 
@@ -319,20 +380,20 @@ func TestScorerScoreContainer(t *testing.T) {
 
 	scorer := NewScorer(ScorerDeps{
 		Certs: &mockCertReader{certs: map[string][]security.CertificateInfo{
-			"ext-1": {{Status: "valid", DaysRemaining: 90}},
+			"c1": {{Status: "valid", DaysRemaining: 90}},
 		}},
 		CVEs: &mockCVEReader{cves: map[string][]security.CVEInfo{
 			"ext-1": {{CVEID: "CVE-2025-001", Severity: "high"}},
 		}},
 		Updates: &mockUpdateReader{updates: map[string][]security.UpdateInfo{
-			"ext-1": {{UpdateType: "minor", PublishedAt: timePtr(time.Now().Add(-15 * 24 * time.Hour))}},
+			"c1": {{RiskScore: 40, PublishedAt: timePtr(time.Now().Add(-15 * 24 * time.Hour))}},
 		}},
 		CVEEvaluations: &mockCVEEvalReader{states: map[string]string{"ext-1": security.EvaluationEvaluated}},
 		Insights:       secSvc,
 		Acks:           &mockAckStore{},
 	})
 
-	score, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test-container")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test-container"})
 	require.NoError(t, err)
 	require.NotNil(t, score)
 
@@ -353,7 +414,7 @@ func TestScorerWeightRedistribution(t *testing.T) {
 	})
 
 	scorer := NewScorer(ScorerDeps{Insights: secSvc, Acks: &mockAckStore{}})
-	score, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test"})
 	require.NoError(t, err)
 	require.NotNil(t, score)
 
@@ -379,12 +440,12 @@ func TestScorerCache(t *testing.T) {
 	scorer := NewScorer(ScorerDeps{CVEs: cveReader, Insights: secSvc, Acks: &mockAckStore{}})
 
 	// Wrap to count calls (we test via timing)
-	_, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test")
+	_, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test"})
 	require.NoError(t, err)
 	callCount++
 
 	// Second call should return cached
-	score2, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test")
+	score2, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test"})
 	require.NoError(t, err)
 	// Should get the same (cached) result
 	require.NotNil(t, score2)
@@ -409,7 +470,7 @@ func TestScorerAcknowledgedFindingsExcluded(t *testing.T) {
 
 	scorer := NewScorer(ScorerDeps{Insights: secSvc, Acks: ackStore})
 
-	score, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test"})
 	require.NoError(t, err)
 	require.NotNil(t, score)
 
@@ -454,7 +515,7 @@ func TestScorerNoDataReturnsNil(t *testing.T) {
 
 	// All readers nil including security service → no applicable categories → nil score
 	scorer := NewScorer(ScorerDeps{Acks: &mockAckStore{}})
-	score, err := scorer.ScoreContainer(ctx, "c99", "nonexistent", "ghost")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c99", ExternalID: "nonexistent", Name: "ghost"})
 	require.NoError(t, err)
 	assert.Nil(t, score, "container with no data for any category should return nil")
 }
@@ -465,7 +526,7 @@ func TestScorerWithSecurityServiceNoInsights(t *testing.T) {
 
 	// Security service exists but no insights for this container → network_exposure applicable with score 100
 	scorer := NewScorer(ScorerDeps{Insights: secSvc, Acks: &mockAckStore{}})
-	score, err := scorer.ScoreContainer(ctx, "c99", "nonexistent", "ghost")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c99", ExternalID: "nonexistent", Name: "ghost"})
 	require.NoError(t, err)
 	require.NotNil(t, score)
 	assert.Equal(t, 100, score.TotalScore, "no issues means perfect score")
@@ -498,7 +559,7 @@ func TestScorerCVENeverEvaluated(t *testing.T) {
 		Acks:           &mockAckStore{},
 	})
 
-	score, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test"})
 	require.NoError(t, err)
 	require.NotNil(t, score)
 
@@ -520,7 +581,7 @@ func TestScorerCVEEvaluatedWithNoFindings(t *testing.T) {
 		Acks:           &mockAckStore{},
 	})
 
-	score, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test"})
 	require.NoError(t, err)
 	require.NotNil(t, score)
 
@@ -542,7 +603,7 @@ func TestScorerCVEUnsupportedImage(t *testing.T) {
 		Acks:           &mockAckStore{},
 	})
 
-	score, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test"})
 	require.NoError(t, err)
 	require.NotNil(t, score)
 
@@ -566,7 +627,7 @@ func TestScorerCVEEvaluatedWithFindings(t *testing.T) {
 		Acks:           &mockAckStore{},
 	})
 
-	score, err := scorer.ScoreContainer(ctx, "c1", "ext-1", "test")
+	score, err := scorer.ScoreContainer(ctx, security.ContainerInfo{ID: "c1", ExternalID: "ext-1", Name: "test"})
 	require.NoError(t, err)
 	require.NotNil(t, score)
 

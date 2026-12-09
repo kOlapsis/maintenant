@@ -40,10 +40,10 @@ Alert routing is not configured with labels. Channels and triggers decide who is
 
 | Label | Values | Description |
 |-------|--------|-------------|
-| `maintenant.ignore` | `true` or `1` | Leave this container out of monitoring. Any other value, including `True`, does not ignore it. |
+| `maintenant.ignore` | `true` or `1` | Leave this container out of monitoring. `false` and `0` keep it monitored. Any other value, including `True` or `yes`, does not ignore it and is logged as a warning. |
 | `maintenant.group` | any non-empty string | Group name, instead of the Compose project, the Swarm stack or the Kubernetes namespace. |
 | `maintenant.alert.severity` | `critical`, `warning`, `info` | Severity of the `container_down` alert for this container. Default `warning`. |
-| `maintenant.alert.restart_threshold` | positive integer | Restarts within 10 minutes before a `restart_loop` alert is raised. Default `3`. |
+| `maintenant.alert.restart_threshold` | positive integer | Restarts within 10 minutes before a `restart_loop` alert is raised. Default `3`. Any other value, `0` included, keeps `3` and is logged as a warning. |
 
 ```yaml
 labels:
@@ -55,7 +55,7 @@ labels:
 
 An ignored container is hidden from the dashboard and raises no alert. It produces no state-change event, no endpoint or certificate monitor, no resource sample, no security insight and no update check.
 
-`maintenant.alert.severity` applies to `container_down`, which only exists when `MAINTENANT_CONTAINER_DOWN_AFTER` is set (see [Configuration](../getting-started/configuration.md)). It does not change the other alerts: `restart_loop` is a warning that becomes critical at three times the threshold, and `health_unhealthy` is a warning. An invalid value is ignored and the severity stays `warning`.
+`maintenant.alert.severity` applies to `container_down`, which only exists when `MAINTENANT_CONTAINER_DOWN_AFTER` is set (see [Configuration](../getting-started/configuration.md)). It does not change the other alerts: `restart_loop` is a warning that becomes critical at three times the threshold, and `health_unhealthy` is a warning. An invalid value, `Critical` included, is ignored with a warning in the log and the severity stays `warning`.
 
 !!! note "One-off containers are skipped"
 
@@ -450,7 +450,7 @@ Control how maintenant tracks image updates for each container.
 | `maintenant.update.pin` | any non-empty value | — | Freezes the container: no update is reported for it. The value is not compared with the running tag. |
 | `maintenant.update.ignore_major` | `true` / `false` | `false` | `true` behaves as `track: minor` when `track` is absent or `major`. It has no effect with another `track`. |
 | `maintenant.update.digest_only` | `true` / `false` | `false` | `true` behaves as `track: digest` and wins over `track` and `ignore_major`. |
-| `maintenant.update.alert_on` | `all`, `critical`, `none` | `all` | Which updates raise an `update_available` alert. `critical` keeps only updates of critical severity, which in practice means major updates. `none` tracks the update without alerting: it is still listed on the Updates page. |
+| `maintenant.update.alert_on` | `all`, `critical`, `none` | `all` | Which updates raise an `update_available` alert. `critical` keeps only updates of critical severity, a [risk score](../features/updates.md#risk-score) of 81 or more. `none` tracks the update without alerting: it is still listed on the Updates page. |
 | `maintenant.update.registry` | registry host, with a port if needed | — | Queries this registry instead of the one in the image reference, as a mirror that serves the same repository: `nginx` is looked up as `<registry>/library/nginx` and `ghcr.io/acme/api` as `<registry>/acme/api`. It is also the registry reported with the update. |
 | `maintenant.update.tag-include` | Go regex | — | Only tags matching this pattern are update candidates. |
 | `maintenant.update.tag-exclude` | Go regex | — | Tags matching this pattern are removed from the candidates, after `tag-include`. |
@@ -460,7 +460,7 @@ An unusable value (an unknown `track`, a boolean that is not a boolean, an inval
 ```yaml
 labels:
   maintenant.update.track: "minor"                               # Stay on the current major version
-  maintenant.update.alert_on: "critical"                         # Alert on major updates only
+  maintenant.update.alert_on: "critical"                         # Alert on critical updates only
   maintenant.update.tag-include: "^20\\.\\d+\\.\\d+-alpine$$"  # Node 20 alpine only
   maintenant.update.tag-exclude: "(rc|beta|alpha)"              # No pre-releases
 ```
@@ -522,7 +522,7 @@ kubectl annotate deployment/api -n production \
   maintenant.update.track=minor
 ```
 
-Annotations are read on the server's own cluster. A Kubernetes agent reports the topology of its cluster without them. The endpoint and certificate labels have no Kubernetes equivalent.
+Annotations are read on the server's own cluster. A Kubernetes agent reports the topology of its cluster without them. The endpoint and certificate labels have no Kubernetes equivalent. As with labels, an unknown `maintenant.*` annotation (a typo such as `maintenant.ingore`) or a known one with a value maintenant cannot use is logged as a warning, once per workload or bare pod.
 
 A changed annotation is picked up when maintenant next reconciles: at startup, when the runtime reconnects, or when a new workload appears. There are two exceptions: `maintenant.ignore` on a workload or a pod, which drives the alerts and is re-read every 30 seconds, and `maintenant.update.*`, which is read at each update scan. See the [Kubernetes guide](kubernetes.md#annotations).
 

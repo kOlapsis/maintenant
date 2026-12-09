@@ -28,6 +28,9 @@ var (
 	ErrSessionClosed   = errors.New("session_closed")
 )
 
+// reasonResend raises no disconnect alert: the agent reconnects at once, and the stale watcher reports one that does not.
+const reasonResend = "resend"
+
 // CauseForReason maps a Close reason to the cause handed to the agent.
 func CauseForReason(reason string) error {
 	switch reason {
@@ -53,6 +56,8 @@ type activeStream struct {
 	spoolDraining   atomic.Bool
 	spoolDropped    atomic.Int64
 	spoolReportedAt atomic.Int64
+
+	runtimeUnreachable atomic.Bool
 
 	// send is drained by the stream's own Push goroutine, which is the only
 	// writer to the gRPC stream. Callers outside that goroutine (HTTP handlers
@@ -158,6 +163,8 @@ type Sessions struct {
 
 	certFingerprint string // guarded by mu
 	certSelfSigned  bool   // guarded by mu
+
+	rejectedEvents func(agentID string) uint64 // set once by New, before serving
 }
 
 // NewSessions creates an empty Sessions registry.
@@ -272,7 +279,7 @@ func (s *Sessions) remove(agentID string, only *activeStream, reason string) {
 	// removal (revoke/delete), so a pending disconnect alert is resolved even
 	// when the agent was already offline with no live session to close.
 	terminal := reason == "revoked" || reason == "deleted"
-	if s.alertHook != nil && (had || terminal) {
+	if s.alertHook != nil && (had || terminal) && reason != reasonResend {
 		s.mu.Lock()
 		if terminal {
 			delete(s.offlineReported, agentID)
@@ -485,6 +492,30 @@ func (s *Sessions) SpoolStatus(agentID string) *agentproto.SpoolState {
 	}
 }
 
+// SetRuntimeUnreachable records whether agentID declared that its container runtime stopped answering, and reports whether that changed.
+func (s *Sessions) SetRuntimeUnreachable(agentID string, unreachable bool) bool {
+	s.mu.RLock()
+	stream, ok := s.active[agentID]
+	s.mu.RUnlock()
+	return ok && stream.runtimeUnreachable.Swap(unreachable) != unreachable
+}
+
+// RuntimeUnreachable reports whether the connected agentID last declared its container runtime unreachable.
+func (s *Sessions) RuntimeUnreachable(agentID string) bool {
+	s.mu.RLock()
+	stream, ok := s.active[agentID]
+	s.mu.RUnlock()
+	return ok && stream.runtimeUnreachable.Load()
+}
+
+// RejectedEvents returns how many events of agentID were refused for their observation time since startup.
+func (s *Sessions) RejectedEvents(agentID string) uint64 {
+	if s.rejectedEvents == nil {
+		return 0
+	}
+	return s.rejectedEvents(agentID)
+}
+
 // EventsSeen returns the events_seen counter for agentID (0 if not connected).
 func (s *Sessions) EventsSeen(agentID string) int64 {
 	s.mu.RLock()
@@ -536,66 +567,64 @@ const OfflineReportGrace = 2 * time.Minute
 // suppressed on purpose) would otherwise stay silently disconnected forever.
 // grace holds that reporting back after startup, giving healthy agents time to
 // reconnect; each outage is announced once, until the agent is back.
-// Runs until ctx is done.
+// Blocks until ctx is done and the sweep in progress has returned.
 func (s *Sessions) StartStaleWatcher(ctx context.Context, interval, threshold, grace time.Duration, staleAgents StaleAgentsFn) {
 	if s.broadcaster == nil || staleAgents == nil {
 		return
 	}
-	go func() {
-		startedAt := time.Now()
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				sweepStart := time.Now()
-				ids, err := staleAgents(ctx, threshold)
-				if err != nil {
-					s.logger.Error("stale watcher query failed", "err", err)
+	startedAt := time.Now()
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			sweepStart := time.Now()
+			ids, err := staleAgents(ctx, threshold)
+			if err != nil {
+				s.logger.Error("stale watcher query failed", "err", err)
+				continue
+			}
+			settled := time.Since(startedAt) >= grace
+			for _, agentID := range ids {
+				s.mu.Lock()
+				st, connected := s.active[agentID]
+				if connected && st.connectedAt.After(sweepStart) {
+					s.mu.Unlock()
 					continue
 				}
-				settled := time.Since(startedAt) >= grace
-				for _, agentID := range ids {
-					s.mu.Lock()
-					st, connected := s.active[agentID]
-					if connected && st.connectedAt.After(sweepStart) {
-						s.mu.Unlock()
-						continue
-					}
-					if connected {
-						st.cancel(ErrSessionStale)
-						delete(s.active, agentID)
-					}
-					_, reported := s.offlineReported[agentID]
-					// Marked only when the hook is there to announce it, so a
-					// sweep racing an unwired hook cannot swallow the outage.
-					announce := s.alertHook != nil && (connected || (settled && !reported))
-					if announce {
-						s.offlineReported[agentID] = struct{}{}
-					}
-					s.mu.Unlock()
-
-					if connected {
-						st.closeAll()
-						s.logger.Info("agent.stream_closed", "agent_id", agentID, "reason", "stale")
-						s.broadcaster.BroadcastEvent(event.AgentDisconnected, map[string]any{
-							"agent_id": agentID,
-						})
-					}
-					if !announce {
-						continue
-					}
-					if !connected {
-						s.logger.Info("agent.offline", "agent_id", agentID,
-							"detail", "absent with no live stream")
-					}
-					s.alertHook(agentID, "stale", false)
+				if connected {
+					st.cancel(ErrSessionStale)
+					delete(s.active, agentID)
 				}
+				_, reported := s.offlineReported[agentID]
+				// Marked only when the hook is there to announce it, so a
+				// sweep racing an unwired hook cannot swallow the outage.
+				announce := s.alertHook != nil && (connected || (settled && !reported))
+				if announce {
+					s.offlineReported[agentID] = struct{}{}
+				}
+				s.mu.Unlock()
+
+				if connected {
+					st.closeAll()
+					s.logger.Info("agent.stream_closed", "agent_id", agentID, "reason", "stale")
+					s.broadcaster.BroadcastEvent(event.AgentDisconnected, map[string]any{
+						"agent_id": agentID,
+					})
+				}
+				if !announce {
+					continue
+				}
+				if !connected {
+					s.logger.Info("agent.offline", "agent_id", agentID,
+						"detail", "absent with no live stream")
+				}
+				s.alertHook(agentID, "stale", false)
 			}
 		}
-	}()
+	}
 }
 
 // GRPCServerCertificate returns the SHA-256 fingerprint of the certificate served to agents and whether it is self-signed.

@@ -392,7 +392,8 @@ When `MAINTENANT_MCP_CLIENT_ID` and `MAINTENANT_MCP_CLIENT_SECRET` are both conf
 - **Redirect URIs**: loopback addresses (`localhost`, `127.0.0.1`, `::1`, over http or https) are always accepted. Any other redirect URI has to be listed, exactly as sent, in `MAINTENANT_MCP_ALLOWED_REDIRECT_URIS` (comma-separated)
 - **Issuer**: `MAINTENANT_BASE_URL` (default `http://<MAINTENANT_ADDR>`) is the issuer and the base of every endpoint in the metadata. Set it to your public HTTPS URL, or clients are sent to an address they cannot reach
 - **Opaque tokens**: 32 random bytes; authorization codes, access tokens and refresh tokens are stored as SHA-256 hashes (a database leak does not expose usable tokens)
-- **Client secret**: not stored. It is read from the environment at startup, hashed in memory and compared in constant time
+- **Client secret rotation**: after a start with another client secret, every access token, refresh token and pending authorization code is revoked before the first MCP or OAuth request is answered, so changing the secret signs every client out. The upgrade that introduces this check revokes every existing token and code once
+- **Client secret**: not stored. It is read from the environment at startup, hashed in memory and compared in constant time; only its SHA-256 fingerprint is recorded, to notice a change
 - **Authorization codes** expire in 10 minutes and work once; **access tokens** expire after 1 hour, **refresh tokens** after 30 days
 - **Refresh token rotation**: each use invalidates the old token
 - **Replay detection**: reusing a consumed refresh token revokes the entire token family
@@ -415,7 +416,7 @@ In server and embedded modes, from the Personal edition, maintenant opens a seco
 - **Enrollment**: an agent enrolls once with a one-time token created in the dashboard. The token expires after 24 hours by default (7 days at most) and is stored as a SHA-256 hash; it is consumed in the same transaction that registers the agent and checks the host limit. The agent generates its Ed25519 key pair locally and sends only the public key
 - **Every connection** starts with a challenge. The server sends a random 32-byte nonce, and the agent answers with an Ed25519 signature over the nonce, its agent ID and its timestamp. The timestamp must be within 300 seconds of the server clock, and a revoked agent is refused
 - **Rate limit**: once authenticated, an agent may send `MAINTENANT_AGENT_RATE_LIMIT_PER_SECOND` events per second (default 1000). Excess events are refused with a `rate_limited` error that carries a retry delay
-- **Limits before authentication**: `RegisterAgent` and the opening of a `Push` stream are limited to 10 per minute per source address (burst of 10), refused beyond with `ResourceExhausted`. The quota is keyed on the TCP peer address: agents behind one NAT or TCP proxy share it. A `Push` client has 30 s from the challenge to send a valid authentication response, after which the stream is closed with `DeadlineExceeded`. A connection that does not complete its handshake within 30 s is dropped. An unknown enrollment token is refused by a read, before any write transaction
+- **Limits before authentication**: `RegisterAgent` and the opening of a `Push` stream are limited to 10 per minute per source address (burst of 10), refused beyond with `ResourceExhausted`. A `Push` that authenticates gets its attempt back, so only `RegisterAgent` calls and failed or unanswered authentications use the quota. The quota is keyed on the TCP peer address: agents behind one NAT or TCP proxy share it. A `Push` client has 30 s from the challenge to send a valid authentication response, after which the stream is closed with `DeadlineExceeded`. A connection that does not complete its handshake within 30 s is dropped. An unknown enrollment token is refused by a read, before any write transaction
 - **Message and field limits**: a gRPC message larger than 1 MiB (1,048,576 bytes) is refused with `ResourceExhausted`; a connection carries at most 32 concurrent streams and is closed after 5 minutes without any. At enrollment `agent_id` must be a UUID (stored in lower case), `hostname` is limited to 253 characters, `os_arch` to 32 and `agent_version` to 64, otherwise `InvalidArgument` names the field. A container inventory of more than 10,000 containers, or with a container carrying more than 256 labels, is refused whole with an `invalid_argument` stream error and nothing is written
 
 See [Agent setup](guides/agent-setup.md) for the installation steps.
@@ -442,7 +443,7 @@ Credentials that maintenant only has to verify are stored hashed, so a copy of t
 | Agent enrollment tokens | `sha256(token)` + a 14-character display prefix |
 | MCP OAuth authorization codes | `sha256(code)` |
 | MCP access and refresh tokens | `sha256(token)` |
-| MCP client secret | Not stored: read from `MAINTENANT_MCP_CLIENT_SECRET`, hashed in memory, compared in constant time |
+| MCP client secret | `sha256(secret)`, to notice when it changes; the secret itself is read from `MAINTENANT_MCP_CLIENT_SECRET`, hashed in memory and compared in constant time |
 | Agent identity | The server keeps the Ed25519 **public** key only. The private key stays on the agent host, in `identity.json` (mode `0600`) in its data directory |
 | License key | Signature verified with a build-injected public key; disk cache is `0600` |
 | Notification channel URL, headers and credential (the Telegram bot token) | Clear text. The API never returns the credential |
@@ -618,7 +619,7 @@ maintenant sends requests to addresses an operator typed in: webhook subscriptio
 - When it is created, the host is resolved and a URL that points at a loopback, private, link-local, carrier-grade NAT (`100.64.0.0/10`), unspecified or multicast address is refused.
 - When a request is sent, the same check runs on the address actually dialled, after DNS resolution and on every redirect. A hostname that starts resolving to an internal address later is refused too.
 
-Outbound heartbeats go through the same guard and have no way to disable it. Discord, Slack and Teams URLs cannot be registered as webhook subscriptions: they need a notification channel.
+Outbound heartbeats go through the same guard and have no way to disable it. These requests never go through the `HTTP_PROXY` / `HTTPS_PROXY` proxy: a proxy would hide the real destination from the second check, so webhooks, channels and outbound heartbeats connect directly (unless `MAINTENANT_ALLOW_PRIVATE_WEBHOOKS=true`, which keeps the proxy for webhooks and channels). Discord, Slack and Teams URLs cannot be registered as webhook subscriptions: they need a notification channel.
 
 `MAINTENANT_ALLOW_PRIVATE_WEBHOOKS=true` turns off both the HTTPS requirement at creation and the address checks for webhooks and channels, for a lab or a receiver on your own network. Leave it unset in production.
 

@@ -15,7 +15,7 @@ var (
 	ErrPolicyNotFound   = errors.New("policy_not_found")
 	ErrRunNotFound      = errors.New("run_not_found")
 
-	// ErrDeliveryDuplicate is returned by Store.InsertDelivery when a row
+	// ErrDeliveryDuplicate is returned by Store.InsertDelivery and Store.ReserveDelivery when a row
 	// for (run_id, level_index, channel_id) already exists. This signals the
 	// runner that another worker has already reserved this delivery slot
 	// (idempotence guarantee R4 — reserve-then-deliver).
@@ -70,8 +70,20 @@ type Store interface {
 	// InsertDelivery returns ErrDeliveryDuplicate when the UNIQUE
 	// (run_id, level_index, channel_id) constraint is violated.
 	InsertDelivery(ctx context.Context, d *Delivery) (string, error)
+	// ReserveDelivery inserts like InsertDelivery while the run is active and its alert active and unacknowledged, and reports whether it did.
+	ReserveDelivery(ctx context.Context, d *Delivery) (bool, error)
 	UpdateDelivery(ctx context.Context, d *Delivery) error
-	SelectOrphanPendingDeliveries(ctx context.Context, before time.Time) ([]*Delivery, error)
+}
+
+// DeliveryQueue is the durable queue of escalation deliveries waiting for an attempt.
+type DeliveryQueue interface {
+	// SelectDueDeliveries lists the pending deliveries whose next attempt is due at now.
+	SelectDueDeliveries(ctx context.Context, now time.Time) ([]*Delivery, error)
+	// ClaimDelivery takes the attempt of d due at d.NextAttemptAt, started at at and held until until, and reports
+	// false when d has moved on or, for a level, its run is neither active nor exhausted or its alert no longer active and unacknowledged.
+	ClaimDelivery(ctx context.Context, d *Delivery, at, until time.Time) (bool, error)
+	// SettleDelivery records the outcome of the attempt claimed until claim, and reports false when that claim no longer holds.
+	SettleDelivery(ctx context.Context, d *Delivery, claim time.Time) (bool, error)
 }
 
 // Run statuses (mirror the SQL CHECK constraint on escalation_runs).

@@ -23,8 +23,8 @@ import (
 
 type stubPostureScorer struct{}
 
-func (stubPostureScorer) ScoreContainer(_ context.Context, id, _, name string) (*security.SecurityScore, error) {
-	return &security.SecurityScore{ContainerID: id, ContainerName: name}, nil
+func (stubPostureScorer) ScoreContainer(_ context.Context, c security.ContainerInfo) (*security.SecurityScore, error) {
+	return &security.SecurityScore{ContainerID: c.ID, ContainerName: c.Name}, nil
 }
 
 func (stubPostureScorer) ScoreContainers(_ context.Context, cs []security.ContainerInfo) ([]*security.SecurityScore, error) {
@@ -43,6 +43,7 @@ func (stubPostureScorer) InvalidateCache(string)                                
 func (stubPostureScorer) Threshold() int                                        { return 0 }
 func (stubPostureScorer) SetPostureAlertCallback(security.PostureAlertCallback) {}
 func (stubPostureScorer) SetPostureEventCallback(security.PostureEventCallback) {}
+func (stubPostureScorer) ResumeBelowThreshold()                                 {}
 
 func TestPostureRoutes_PerEdition(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

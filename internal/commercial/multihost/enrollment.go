@@ -24,6 +24,7 @@ import (
 	"github.com/kolapsis/maintenant/internal/event"
 	"github.com/kolapsis/maintenant/internal/extension"
 	"github.com/kolapsis/maintenant/internal/ratelimit"
+	"github.com/kolapsis/maintenant/internal/store"
 )
 
 // ingestImpl implements agentpb.IngestServer.
@@ -136,8 +137,11 @@ func (impl *ingestImpl) RegisterAgent(ctx context.Context, req *agentpb.Register
 	// and inserts in a single write transaction, which is what makes concurrent
 	// enrollment unable to exceed the cap.
 	hostLimit := extension.Limit(extension.ResourceAgentHosts)
+	repeated := false
 	if err := impl.deps.AgentStore.EnrollAtomic(ctx, hostLimit, req.GetEnrollmentToken(), a); err != nil {
 		switch {
+		case errors.Is(err, agent.ErrAlreadyEnrolled):
+			repeated = true
 		case errors.Is(err, agent.ErrHostLimitReached):
 			// Capacity, not authentication — the code stays distinct from the
 			// token failures below (FR-027).
@@ -155,21 +159,23 @@ func (impl *ingestImpl) RegisterAgent(ctx context.Context, req *agentpb.Register
 		}
 	}
 
-	logger.Info("agent.registered",
-		"agent_id", a.AgentID,
-		"hostname", a.Hostname,
-		"label", a.Label,
-		"runtime", a.DetectedRuntime,
-		"version", a.AgentVersion,
-	)
+	if !repeated {
+		logger.Info("agent.registered",
+			"agent_id", a.AgentID,
+			"hostname", a.Hostname,
+			"label", a.Label,
+			"runtime", a.DetectedRuntime,
+			"version", a.AgentVersion,
+		)
 
-	impl.deps.Broadcaster.BroadcastEvent(event.AgentCreated, map[string]any{
-		"agent_id": a.AgentID,
-		"hostname": a.Hostname,
-		"label":    a.Label,
-		"runtime":  a.DetectedRuntime,
-		"status":   a.Status,
-	})
+		impl.deps.Broadcaster.BroadcastEvent(event.AgentCreated, map[string]any{
+			"agent_id": a.AgentID,
+			"hostname": a.Hostname,
+			"label":    a.Label,
+			"runtime":  a.DetectedRuntime,
+			"status":   a.Status,
+		})
+	}
 
 	return &agentpb.RegisterResponse{
 		ServerTime: timestamppb.New(now),
@@ -225,6 +231,9 @@ func (impl *ingestImpl) Push(stream pushStream) error {
 	if err != nil {
 		return err
 	}
+	if impl.perIP != nil {
+		impl.perIP.Refund(peerIP(stream.Context()))
+	}
 
 	// Phase 3: open session with a cancellable context.
 	// sessions.CloseStream() calls cancel() which unblocks the recv loop below.
@@ -237,31 +246,42 @@ func (impl *ingestImpl) Push(stream pushStream) error {
 	// Commands from HTTP handlers are queued here and written by this goroutine
 	// only, keeping the single-writer invariant on the gRPC stream.
 	sendCh := make(chan *agentpb.ServerMessage, 16)
+	closeReason := "stream_ended"
 	if sessions != nil {
 		tok := sessions.Open(ag.AgentID, cancel, addr, resp.GetCapabilities(), sendCh)
-		defer sessions.CloseStream(ag.AgentID, tok, "stream_ended")
+		defer func() { sessions.CloseStream(ag.AgentID, tok, closeReason) }()
 	}
 
 	connectedAt := impl.markConnected(stream.Context(), ag, resp)
 
 	// Phase 4: async recv so we can select on session cancellation.
 	recvCh := make(chan recvResult, 1)
-	go func() {
-		for {
-			msg, err := stream.Recv()
-			recvCh <- recvResult{msg, err}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	go forwardRecv(stream, recvCh, streamCtx.Done())
 
 	s := &pushSession{impl: impl, stream: stream, agentID: ag.AgentID, lastSeenUpd: connectedAt}
 	s.acks = newAckTracker(time.Now())
 	ackTicker := time.NewTicker(ackTick)
 	defer ackTicker.Stop()
 
-	return s.run(streamCtx, recvCh, sendCh, ackTicker.C)
+	err = s.run(streamCtx, recvCh, sendCh, ackTicker.C)
+	if errors.Is(err, errEventNotStored) && stream.Context().Err() == nil {
+		closeReason = reasonResend
+	}
+	return err
+}
+
+func forwardRecv(stream pushStream, out chan<- recvResult, done <-chan struct{}) {
+	for {
+		msg, err := stream.Recv()
+		select {
+		case out <- recvResult{msg, err}:
+		case <-done:
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 func receiveAuth(stream pushStream) (*agentpb.AuthResponse, error) {
@@ -413,13 +433,18 @@ func (s *pushSession) handleEvent(evt *agentpb.AgentEvent) error {
 		return nil
 	}
 
-	s.acks.accept(evt.GetSeq())
-
 	if sessions := s.impl.deps.Sessions; sessions != nil {
 		sessions.IncrEvents(s.agentID)
 	}
 
-	s.dispatch(evt)
+	if err := s.dispatch(evt); err != nil {
+		if seq, ok := s.acks.pending(); ok {
+			_ = s.sendAck(seq)
+		}
+		return err
+	}
+
+	s.acks.accept(evt.GetSeq())
 
 	if seq, ok := s.acks.afterEvent(time.Now()); ok {
 		return s.sendAck(seq)
@@ -454,21 +479,37 @@ func (s *pushSession) rateLimited(evt *agentpb.AgentEvent) bool {
 	return true
 }
 
-func (s *pushSession) dispatch(evt *agentpb.AgentEvent) {
+var errEventNotStored = grpcstatus.Error(codes.Unavailable, "event_not_stored")
+
+// dispatch fails, closing the stream for the agent to resend from its last ack, only on an error that may clear on its own.
+func (s *pushSession) dispatch(evt *agentpb.AgentEvent) error {
 	dispatcher := s.impl.deps.Dispatcher
 	if dispatcher == nil {
-		return
+		return nil
 	}
-	if err := dispatcher.Dispatch(s.stream.Context(), s.agentID, evt); err != nil {
-		s.impl.deps.Logger.Error("Push: dispatch failed", "agent_id", s.agentID, "err", err)
-		if errors.Is(err, agentevent.ErrInvalid) {
-			_ = s.stream.Send(&agentpb.ServerMessage{
-				Payload: &agentpb.ServerMessage_Error{
-					Error: &agentpb.StreamError{Code: "invalid_argument", Message: err.Error()},
-				},
-			})
-		}
+	err := dispatcher.Dispatch(s.stream.Context(), s.agentID, evt)
+	if err == nil {
+		return nil
 	}
+	if retryable(err) {
+		s.impl.deps.Logger.Warn("Push: event not stored, closing the stream for the agent to resend it",
+			"agent_id", s.agentID, "seq", evt.GetSeq(), "err", err)
+		return errEventNotStored
+	}
+	s.impl.deps.Logger.Error("Push: dispatch failed", "agent_id", s.agentID, "err", err)
+	if errors.Is(err, agentevent.ErrInvalid) {
+		_ = s.stream.Send(&agentpb.ServerMessage{
+			Payload: &agentpb.ServerMessage_Error{
+				Error: &agentpb.StreamError{Code: "invalid_argument", Message: err.Error()},
+			},
+		})
+	}
+	return nil
+}
+
+func retryable(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		store.IsUnavailable(err) || store.IsBusy(err)
 }
 
 // touchLiveness records that the agent is alive. Any message proves it:

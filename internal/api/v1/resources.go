@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/kolapsis/maintenant/internal/container"
 	"github.com/kolapsis/maintenant/internal/resource"
 	"github.com/kolapsis/maintenant/internal/uid"
 )
@@ -23,14 +24,29 @@ type ResourceHistoryService interface {
 
 // ResourceHandler handles resource monitoring HTTP endpoints.
 type ResourceHandler struct {
-	service *resource.Service
-	history ResourceHistoryService
-	agents  AgentDirectory // optional — names hosts in the /resources/hosts list
+	service    *resource.Service
+	containers *container.Service
+	history    ResourceHistoryService
+	agents     AgentDirectory // optional — names hosts in the /resources/hosts list
 }
 
 // NewResourceHandler creates a new resource handler.
-func NewResourceHandler(service *resource.Service) *ResourceHandler {
-	return &ResourceHandler{service: service, history: service}
+func NewResourceHandler(service *resource.Service, containers *container.Service) *ResourceHandler {
+	return &ResourceHandler{service: service, containers: containers, history: service}
+}
+
+// knownContainer reports whether id names a container, and answers the request when it does not.
+func (h *ResourceHandler) knownContainer(w http.ResponseWriter, r *http.Request, id string) bool {
+	c, err := h.containers.GetContainer(r.Context(), id)
+	if err != nil {
+		WriteStoreError(w, err, "Failed to get container")
+		return false
+	}
+	if c == nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Container not found")
+		return false
+	}
+	return true
 }
 
 // SetAgentDirectory wires the agent directory so /resources/hosts can label
@@ -283,6 +299,10 @@ func (h *ResourceHandler) HandleGetAlertConfig(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if !h.knownContainer(w, r, id) {
+		return
+	}
+
 	cfg, err := h.service.GetAlertConfig(r.Context(), id)
 	if err != nil {
 		WriteStoreError(w, err, "Failed to fetch alert config")
@@ -322,7 +342,7 @@ func (h *ResourceHandler) HandleUpsertAlertConfig(w http.ResponseWriter, r *http
 	var input struct {
 		CPUThreshold float64 `json:"cpu_threshold"`
 		MemThreshold float64 `json:"mem_threshold"`
-		Enabled      bool    `json:"enabled"`
+		Enabled      *bool   `json:"enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request body")
@@ -338,24 +358,13 @@ func (h *ResourceHandler) HandleUpsertAlertConfig(w http.ResponseWriter, r *http
 		return
 	}
 
-	// Get existing config to preserve state fields.
-	existing, _ := h.service.GetAlertConfig(r.Context(), id)
-	cfg := &resource.ResourceAlertConfig{
-		ContainerID:  id,
-		CPUThreshold: input.CPUThreshold,
-		MemThreshold: input.MemThreshold,
-		Enabled:      input.Enabled,
-		AlertState:   resource.AlertStateNormal,
-	}
-	if existing != nil {
-		cfg.AlertState = existing.AlertState
-		cfg.CPUConsecutiveBreaches = existing.CPUConsecutiveBreaches
-		cfg.MemConsecutiveBreaches = existing.MemConsecutiveBreaches
-		cfg.LastAlertedAt = existing.LastAlertedAt
+	if !h.knownContainer(w, r, id) {
+		return
 	}
 
-	if err := h.service.UpsertAlertConfig(r.Context(), cfg); err != nil {
-		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to save alert config")
+	cfg, err := h.service.SetAlertConfig(r.Context(), id, input.CPUThreshold, input.MemThreshold, input.Enabled)
+	if err != nil {
+		WriteStoreError(w, err, "Failed to save alert config")
 		return
 	}
 

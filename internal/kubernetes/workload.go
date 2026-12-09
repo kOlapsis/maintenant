@@ -394,9 +394,31 @@ func (r *Runtime) listPodEvents(ctx context.Context, ns, name string) ([]K8sEven
 	return r.fetchEvents(ctx, ns, fieldSelector)
 }
 
-// ListAllEvents returns recent events across all allowed namespaces, each tagged
-// with the object it concerns, so the server can persist them per-agent and
-// serve them back on workload/pod detail views.
+const maxSnapshotEvents = 100 // at most 1.9 KB each on the wire
+
+func eventLastSeen(e *corev1.Event) time.Time {
+	switch {
+	case !e.LastTimestamp.IsZero():
+		return e.LastTimestamp.Time
+	case e.Series != nil && !e.Series.LastObservedTime.IsZero():
+		return e.Series.LastObservedTime.Time
+	case !e.EventTime.IsZero():
+		return e.EventTime.Time
+	}
+	return e.CreationTimestamp.Time
+}
+
+func eventFirstSeen(e *corev1.Event) time.Time {
+	switch {
+	case !e.FirstTimestamp.IsZero():
+		return e.FirstTimestamp.Time
+	case !e.EventTime.IsZero():
+		return e.EventTime.Time
+	}
+	return e.CreationTimestamp.Time
+}
+
+// ListAllEvents returns a capped list of events across all allowed namespaces, warnings first then newest first.
 func (r *Runtime) ListAllEvents(ctx context.Context) ([]K8sEventRef, error) {
 	cs, err := r.client()
 	if err != nil {
@@ -423,14 +445,25 @@ func (r *Runtime) ListAllEvents(ctx context.Context) ([]K8sEventRef, error) {
 				Reason:    e.Reason,
 				Message:   e.Message,
 				Source:    source,
-				FirstSeen: e.FirstTimestamp.Time,
-				LastSeen:  e.LastTimestamp.Time,
+				FirstSeen: eventFirstSeen(e),
+				LastSeen:  eventLastSeen(e),
 				Count:     e.Count,
 			},
 			InvolvedKind:      e.InvolvedObject.Kind,
 			InvolvedNamespace: e.InvolvedObject.Namespace,
 			InvolvedName:      e.InvolvedObject.Name,
 		})
+	}
+
+	sort.SliceStable(result, func(i, j int) bool {
+		wi, wj := result[i].Type == corev1.EventTypeWarning, result[j].Type == corev1.EventTypeWarning
+		if wi != wj {
+			return wi
+		}
+		return result[i].LastSeen.After(result[j].LastSeen)
+	})
+	if len(result) > maxSnapshotEvents {
+		result = result[:maxSnapshotEvents]
 	}
 	return result, nil
 }
@@ -459,8 +492,8 @@ func (r *Runtime) fetchEvents(ctx context.Context, ns, fieldSelector string) ([]
 			Reason:    e.Reason,
 			Message:   e.Message,
 			Source:    source,
-			FirstSeen: e.FirstTimestamp.Time,
-			LastSeen:  e.LastTimestamp.Time,
+			FirstSeen: eventFirstSeen(e),
+			LastSeen:  eventLastSeen(e),
 			Count:     e.Count,
 		})
 	}
@@ -578,6 +611,13 @@ func mapPod(pod *corev1.Pod) K8sPod {
 	var totalRestarts int32
 	containerStatuses := make([]K8sContainerStatus, 0, len(pod.Status.ContainerStatuses))
 
+	for _, cs := range pod.Status.InitContainerStatuses {
+		totalRestarts += cs.RestartCount
+		if w := cs.State.Waiting; w != nil && isPodBackOff(w.Reason) {
+			statusReason = w.Reason
+		}
+	}
+
 	for _, cs := range pod.Status.ContainerStatuses {
 		totalRestarts += cs.RestartCount
 
@@ -593,7 +633,7 @@ func mapPod(pod *corev1.Pod) K8sPod {
 		case cs.State.Waiting != nil:
 			state = "waiting"
 			stateReason = cs.State.Waiting.Reason
-			if stateReason == "CrashLoopBackOff" || stateReason == "ImagePullBackOff" || stateReason == "ErrImagePull" {
+			if isPodBackOff(stateReason) {
 				statusReason = stateReason
 			}
 		case cs.State.Terminated != nil:
@@ -621,6 +661,12 @@ func mapPod(pod *corev1.Pod) K8sPod {
 		})
 	}
 
+	for _, c := range pod.Status.Conditions {
+		if statusReason == "" && c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+			statusReason = c.Reason
+		}
+	}
+
 	workloadRef := podWorkloadRef(pod)
 
 	return K8sPod{
@@ -637,6 +683,15 @@ func mapPod(pod *corev1.Pod) K8sPod {
 		Ignored:      cmodel.IgnoredByLabels(pod.Annotations),
 		CreatedAt:    pod.CreationTimestamp.Time,
 	}
+}
+
+// isPodBackOff reports whether a waiting reason means the kubelet keeps failing to run the container.
+func isPodBackOff(reason string) bool {
+	switch reason {
+	case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "InvalidImageName":
+		return true
+	}
+	return false
 }
 
 // podWorkloadRef returns the owning workload ID for a pod, the Deployment for a
@@ -673,13 +728,23 @@ func workloadStatus(ready, desired int32, conditions []K8sCondition, progressing
 	if desired == 0 {
 		return "healthy" // scaled to zero is intentional
 	}
-	if ready >= desired {
+	if ready >= desired && !rolloutStuck(conditions) {
 		return "healthy"
 	}
 	if ready == 0 {
 		return "failed"
 	}
 	return "degraded"
+}
+
+// rolloutStuck reports whether a Deployment's rollout went past its progress deadline.
+func rolloutStuck(conditions []K8sCondition) bool {
+	for _, c := range conditions {
+		if c.Type == string(appsv1.DeploymentProgressing) && c.Status == string(corev1.ConditionFalse) && c.Reason == "ProgressDeadlineExceeded" {
+			return true
+		}
+	}
+	return false
 }
 
 // workloadID identifies a controller as namespace/Kind/name.

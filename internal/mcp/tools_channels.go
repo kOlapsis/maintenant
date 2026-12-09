@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kolapsis/maintenant/internal/alert"
+	"github.com/kolapsis/maintenant/internal/alert/escalation"
 	"github.com/kolapsis/maintenant/internal/event"
 	"github.com/kolapsis/maintenant/internal/extension"
 	"github.com/kolapsis/maintenant/internal/ssrf"
@@ -16,13 +17,13 @@ import (
 func registerChannelTools(server *gomcp.Server, svc *Services) {
 	addTool(server, svc, &gomcp.Tool{
 		Name:        "list_channels",
-		Description: "List notification channels, oldest first, with their type, destination, enabled flag and delivery health. Channels are silent on their own: an alert reaches one only through an alert trigger or an escalation level. Header values are masked as *** and Slack, Discord and Teams webhook URLs are cut after the host; the secret is never returned.",
+		Description: "List notification channels, oldest first, with their type, destination, enabled flag and delivery health. Channels are silent on their own: an alert reaches one only through an alert trigger or an escalation level. Header values are masked as *** and webhook URLs are cut after the host; the secret is never returned.",
 		Annotations: &gomcp.ToolAnnotations{ReadOnlyHint: true},
 	}, listChannelsHandler(svc))
 
 	addTool(server, svc, &gomcp.Tool{
 		Name:        "get_channel",
-		Description: "Get one notification channel by id (from list_channels), with its delivery health (healthy or failing, from the last delivery) and the triggers routing to it. Header values are masked as *** and Slack, Discord and Teams webhook URLs are cut after the host; the secret is never returned. Use test_channel to check that it delivers.",
+		Description: "Get one notification channel by id (from list_channels), with its delivery health (healthy or failing, from the last delivery) and the triggers routing to it. Header values are masked as *** and webhook URLs are cut after the host; the secret is never returned. Use test_channel to check that it delivers.",
 		Annotations: &gomcp.ToolAnnotations{ReadOnlyHint: true},
 	}, getChannelHandler(svc))
 
@@ -40,7 +41,7 @@ func registerChannelTools(server *gomcp.Server, svc *Services) {
 
 	addTool(server, svc, &gomcp.Tool{
 		Name:        "delete_channel",
-		Description: "Permanently delete a notification channel by id (from list_channels). Triggers and escalation levels pointing at it lose that destination but are kept. To stop deliveries without deleting, use update_channel with enabled false.",
+		Description: "Permanently delete a notification channel by id (from list_channels). Triggers pointing at it lose that destination but are kept; a channel used by a level of an escalation policy is refused with the names of those policies, so remove it from them first (update_escalation_policy). To stop deliveries without deleting, use update_channel with enabled false.",
 		Annotations: &gomcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 	}, deleteChannelHandler(svc))
 
@@ -169,7 +170,7 @@ func listChannelsHandler(svc *Services) gomcp.ToolHandlerFor[listChannelsInput, 
 		}
 		channels, err := svc.Channels.ListChannels(ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("list channels: %w", err)
+			return storeErrResult(err, "list channels")
 		}
 		out := make([]*alert.NotificationChannel, 0, len(channels))
 		for _, ch := range channels {
@@ -189,7 +190,7 @@ func getChannelHandler(svc *Services) gomcp.ToolHandlerFor[getChannelInput, any]
 		}
 		ch, err := svc.Channels.GetChannel(ctx, input.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("get channel: %w", err)
+			return storeErrResult(err, "get channel")
 		}
 		if ch == nil {
 			return errResult("channel not found")
@@ -204,7 +205,7 @@ func getChannelHandler(svc *Services) gomcp.ToolHandlerFor[getChannelInput, any]
 		if svc.Triggers != nil {
 			triggers, err := svc.Triggers.ListTriggersForChannel(ctx, ch.ID)
 			if err != nil {
-				return nil, nil, fmt.Errorf("get channel: triggers: %w", err)
+				return storeErrResult(err, "get channel: triggers")
 			}
 			if triggers == nil {
 				triggers = []*alert.AlertTrigger{}
@@ -262,11 +263,11 @@ func createChannelHandler(svc *Services) gomcp.ToolHandlerFor[createChannelInput
 			if store.IsUniqueViolation(err) {
 				return errResult("a channel with this name already exists")
 			}
-			return nil, nil, fmt.Errorf("create channel: %w", err)
+			return storeErrResult(err, "create channel")
 		}
 		stored, err := readBackChannel(ctx, svc, id)
 		if err != nil {
-			return nil, nil, fmt.Errorf("create channel: read back: %w", err)
+			return storeErrResult(err, "create channel: read back")
 		}
 		svc.broadcast(event.ChannelCreated, stored)
 		return jsonResult(stored)
@@ -280,7 +281,7 @@ func updateChannelHandler(svc *Services) gomcp.ToolHandlerFor[updateChannelInput
 		}
 		ch, err := svc.Channels.GetChannel(ctx, input.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("update channel: lookup: %w", err)
+			return storeErrResult(err, "update channel: lookup")
 		}
 		if ch == nil {
 			return errResult("channel not found")
@@ -315,11 +316,11 @@ func updateChannelHandler(svc *Services) gomcp.ToolHandlerFor[updateChannelInput
 		}
 
 		if err := svc.Channels.UpdateChannel(ctx, ch); err != nil {
-			return nil, nil, fmt.Errorf("update channel: %w", err)
+			return storeErrResult(err, "update channel")
 		}
 		stored, err := readBackChannel(ctx, svc, input.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("update channel: read back: %w", err)
+			return storeErrResult(err, "update channel: read back")
 		}
 		svc.broadcast(event.ChannelUpdated, stored)
 		return jsonResult(stored)
@@ -333,13 +334,20 @@ func deleteChannelHandler(svc *Services) gomcp.ToolHandlerFor[deleteChannelInput
 		}
 		ch, err := svc.Channels.GetChannel(ctx, input.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("delete channel: lookup: %w", err)
+			return storeErrResult(err, "delete channel: lookup")
 		}
 		if ch == nil {
 			return errResult("channel not found")
 		}
+		inUse, err := escalation.PoliciesUsingChannel(ctx, svc.EscalationSvc, input.ID)
+		if err != nil {
+			return storeErrResult(err, "delete channel: list escalation policies")
+		}
+		if len(inUse) > 0 {
+			return errResult("channel is used by escalation policies: " + strings.Join(inUse, ", "))
+		}
 		if err := svc.Channels.DeleteChannel(ctx, input.ID); err != nil {
-			return nil, nil, fmt.Errorf("delete channel: %w", err)
+			return storeErrResult(err, "delete channel")
 		}
 
 		svc.broadcast(event.ChannelDeleted, map[string]any{"id": input.ID})
@@ -357,7 +365,7 @@ func testChannelHandler(svc *Services) gomcp.ToolHandlerFor[testChannelInput, an
 		}
 		ch, err := svc.Channels.GetChannel(ctx, input.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("test channel: lookup: %w", err)
+			return storeErrResult(err, "test channel: lookup")
 		}
 		if ch == nil {
 			return errResult("channel not found")

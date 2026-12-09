@@ -413,6 +413,7 @@ CREATE INDEX idx_alerts_status ON alerts(status);
 CREATE INDEX idx_alerts_source_severity ON alerts(source, severity);
 CREATE INDEX idx_alerts_entity ON alerts(entity_type, entity_id);
 CREATE INDEX idx_alerts_fired_at ON alerts(fired_at DESC);
+CREATE INDEX idx_alerts_resolved_by_id ON alerts(resolved_by_id);
 CREATE INDEX idx_alerts_active_dedup ON alerts(source, alert_type, entity_type, entity_id) WHERE status = 'active';
 
 CREATE TABLE notification_channels (
@@ -432,14 +433,18 @@ CREATE TABLE notification_deliveries (
     id            TEXT PRIMARY KEY NOT NULL,
     alert_id      TEXT NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
     channel_id    TEXT NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+    event_type    TEXT NOT NULL DEFAULT '',
     status        TEXT NOT NULL DEFAULT 'pending',
     attempts      INTEGER NOT NULL DEFAULT 0,
     last_error    TEXT,
+    payload       TEXT,
+    next_attempt_at BIGINT NOT NULL DEFAULT 0,
     created_at    BIGINT NOT NULL DEFAULT 0,
     updated_at    BIGINT NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_deliveries_alert ON notification_deliveries(alert_id);
 CREATE INDEX idx_deliveries_channel_status ON notification_deliveries(channel_id, status);
+CREATE INDEX idx_deliveries_due ON notification_deliveries(status, next_attempt_at);
 
 CREATE TABLE silence_rules (
     id            TEXT PRIMARY KEY NOT NULL,
@@ -515,7 +520,10 @@ CREATE TABLE escalation_deliveries (
     status        TEXT NOT NULL CHECK(status IN ('pending','sent','failed','abandoned')),
     error         TEXT,
     attempt_started_at BIGINT NOT NULL DEFAULT 0,
-    sent_at       BIGINT
+    sent_at       BIGINT,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at BIGINT NOT NULL DEFAULT 0,
+    created_at    BIGINT NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX idx_escalation_deliveries_run_level ON escalation_deliveries(run_id, level_index, channel_id);
 CREATE INDEX idx_escalation_deliveries_pending ON escalation_deliveries(status, attempt_started_at) WHERE status = 'pending';
@@ -701,7 +709,8 @@ CREATE TABLE image_updates (
     source_url    TEXT,
     status        TEXT NOT NULL DEFAULT 'available',
     detected_at   BIGINT NOT NULL,
-    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'
+    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    major_tag     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX idx_image_updates_container_id ON image_updates(container_id);
 CREATE INDEX idx_image_updates_status ON image_updates(status);
@@ -738,20 +747,23 @@ CREATE TABLE container_cves (
     summary       TEXT,
     fixed_in      TEXT,
     first_detected_at BIGINT NOT NULL,
-    resolved_at   BIGINT
+    resolved_at   BIGINT,
+    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'
 );
 CREATE INDEX idx_container_cves_container_id ON container_cves(container_id);
 CREATE INDEX idx_container_cves_severity ON container_cves(severity);
-CREATE UNIQUE INDEX uq_container_cves ON container_cves(container_id, cve_id);
+CREATE UNIQUE INDEX uq_container_cves_agent ON container_cves(agent_id, container_id, cve_id);
 
 CREATE TABLE cve_evaluations (
-    container_id    TEXT PRIMARY KEY NOT NULL,
+    container_id     TEXT NOT NULL,
     status           TEXT NOT NULL,
     evaluated_at     BIGINT NOT NULL,
     ecosystem        TEXT,
     package_name     TEXT,
     package_version  TEXT,
-    error            TEXT
+    error            TEXT,
+    agent_id         TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    PRIMARY KEY (agent_id, container_id)
 );
 CREATE INDEX idx_cve_evaluations_status ON cve_evaluations(status);
 
@@ -762,9 +774,11 @@ CREATE TABLE version_pins (
     pinned_tag    TEXT NOT NULL,
     pinned_digest TEXT NOT NULL,
     reason        TEXT,
-    pinned_at     BIGINT NOT NULL
+    pinned_at     BIGINT NOT NULL,
+    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    container_name TEXT NOT NULL DEFAULT ''
 );
-CREATE UNIQUE INDEX uq_version_pins_container ON version_pins(container_id);
+CREATE UNIQUE INDEX uq_version_pins_agent_container ON version_pins(agent_id, container_id);
 
 CREATE TABLE update_exclusions (
     id            TEXT PRIMARY KEY NOT NULL,
@@ -779,7 +793,8 @@ CREATE TABLE risk_score_history (
     container_id  TEXT NOT NULL,
     score         INTEGER NOT NULL,
     factors_json  TEXT NOT NULL,
-    recorded_at   BIGINT NOT NULL
+    recorded_at   BIGINT NOT NULL,
+    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'
 );
 CREATE INDEX idx_risk_score_history_container_time ON risk_score_history(container_id, recorded_at);
 CREATE INDEX idx_risk_score_history_recorded_at ON risk_score_history(recorded_at);
@@ -792,16 +807,19 @@ CREATE TABLE risk_acknowledgments (
     acknowledged_by TEXT NOT NULL DEFAULT '',
     reason        TEXT NOT NULL DEFAULT '',
     acknowledged_at BIGINT NOT NULL,
-    UNIQUE(container_external_id, finding_type, finding_key)
+    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    UNIQUE(agent_id, container_external_id, finding_type, finding_key)
 );
 CREATE INDEX idx_risk_ack_container ON risk_acknowledgments(container_external_id);
 
 CREATE TABLE digest_baselines (
-    container_id  TEXT PRIMARY KEY NOT NULL,
+    container_id  TEXT NOT NULL,
     image         TEXT NOT NULL,
     tag           TEXT NOT NULL,
     remote_digest TEXT NOT NULL,
-    checked_at    BIGINT NOT NULL DEFAULT 0
+    checked_at    BIGINT NOT NULL DEFAULT 0,
+    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    PRIMARY KEY (agent_id, container_id)
 );
 
 -- ============================================================== swarm ========
@@ -973,6 +991,11 @@ CREATE TABLE mcp_oauth_tokens (
 );
 CREATE INDEX idx_mcp_oauth_tokens_family_id ON mcp_oauth_tokens(family_id);
 CREATE INDEX idx_mcp_oauth_tokens_expires_at ON mcp_oauth_tokens(expires_at);
+
+CREATE TABLE IF NOT EXISTS mcp_oauth_client (
+    id            INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+    secret_fingerprint TEXT NOT NULL
+);
 
 -- ============================================================== webhooks =====
 CREATE TABLE webhook_subscriptions (

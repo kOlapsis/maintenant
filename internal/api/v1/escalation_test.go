@@ -120,11 +120,11 @@ func (m *escalationTestStore) ResumeRunFromMaintenance(_ context.Context, _ stri
 func (m *escalationTestStore) InsertDelivery(_ context.Context, _ *escalation.Delivery) (string, error) {
 	return "", nil
 }
+func (m *escalationTestStore) ReserveDelivery(_ context.Context, _ *escalation.Delivery) (bool, error) {
+	return true, nil
+}
 func (m *escalationTestStore) UpdateDelivery(_ context.Context, _ *escalation.Delivery) error {
 	return nil
-}
-func (m *escalationTestStore) SelectOrphanPendingDeliveries(_ context.Context, _ time.Time) ([]*escalation.Delivery, error) {
-	return nil, nil
 }
 
 // --- in-memory channel store mock ---
@@ -135,6 +135,9 @@ func (m *escalationTestChannelStore) InsertChannel(_ context.Context, _ *alert.N
 	return "1", nil
 }
 func (m *escalationTestChannelStore) GetChannel(_ context.Context, id string) (*alert.NotificationChannel, error) {
+	if id != "1" {
+		return nil, nil
+	}
 	return &alert.NotificationChannel{ID: id, Name: "test-channel", Enabled: true}, nil
 }
 func (m *escalationTestChannelStore) ListChannels(_ context.Context) ([]*alert.NotificationChannel, error) {

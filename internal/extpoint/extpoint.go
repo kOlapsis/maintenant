@@ -125,10 +125,12 @@ type EscalationDeps struct {
 	Logger     *slog.Logger
 }
 
-// Escalation holds the escalation service and, when the running edition opens it, the escalator.
+// Escalation holds the escalation service and, when the running edition opens it, the escalator
+// with the loop that holds its background sends until its context ends.
 type Escalation struct {
 	Service   escalation.Service
 	Escalator alert.Escalator
+	Run       func(ctx context.Context)
 }
 
 // EventBroadcaster pushes a server-sent event to connected browsers.
@@ -157,6 +159,7 @@ type MultiHostDeps struct {
 // AgentSessions is the live registry of agents streaming to this server.
 type AgentSessions interface {
 	IsConnected(agentID string) bool
+	RuntimeUnreachable(agentID string) bool
 	Close(agentID, reason string)
 	HasCapability(agentID, capability string) bool
 	FetchLogs(ctx context.Context, agentID, externalID string, lines int, timestamps bool) ([]string, error)
@@ -177,8 +180,9 @@ type GRPCConfig struct {
 	DataDir     string
 }
 
-// MultiHost holds the agent session registry and the function that serves agents over gRPC.
+// MultiHost holds the agent session registry and the functions that serve agents over gRPC and stop serving them.
 type MultiHost struct {
 	Sessions AgentSessions
 	Serve    func(ctx context.Context, cfg GRPCConfig) error
+	Stop     func(ctx context.Context)
 }

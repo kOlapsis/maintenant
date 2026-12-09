@@ -19,13 +19,17 @@ import ChangelogViewer from '@/commercial/components/updates/ChangelogViewer.vue
 import FeatureGate from '@/components/FeatureGate.vue'
 import AcknowledgeButton from '@/components/ui/AcknowledgeButton.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { copyText } from '@/utils/copyText'
+import InlineAlert from '@/components/ui/InlineAlert.vue'
 import TextareaInput from '@/components/ui/TextareaInput.vue'
+import { osCycleText, osStateTextClass } from '@/utils/osSupport'
 import { AlertTriangle, ArrowRight, Check, Copy, ExternalLink, Pin, PinOff } from 'lucide-vue-next'
 
 const { hasFeature } = useEdition()
 
 const props = defineProps<{
   containerId: string
+  agentId?: string | null
 }>()
 
 const updates = useUpdatesStore()
@@ -33,6 +37,8 @@ const alertsStore = useAlertsStore()
 const agents = useAgentsStore()
 const detail = ref<ContainerUpdateDetail | null>(null)
 const loading = ref(true)
+const error = ref('')
+const pinning = ref(false)
 const copied = ref(false)
 const copiedRollback = ref(false)
 const pinReason = ref('')
@@ -46,6 +52,9 @@ const riskLevel = computed(() => {
   if (s >= 31) return 'moderate'
   return 'low'
 })
+
+const unorderedTag = computed(() =>
+  detail.value?.update_type === 'digest_only' && !/^v?\d/.test(detail.value.current_tag))
 
 // Alerte update active de ce conteneur : même nom et même hôte (deux hôtes peuvent porter le même nom).
 const updateAlert = computed<Alert | undefined>(() => {
@@ -63,21 +72,14 @@ const updateAlert = computed<Alert | undefined>(() => {
 
 async function loadDetail() {
   loading.value = true
+  error.value = ''
   try {
-    detail.value = await fetchContainerUpdate(props.containerId)
-    // Les alertes actives sont déjà chargées et tenues à jour app-wide
-    // (AppHeader → dashboard.fetchAll + SSE). On ne refetch QUE si le store est
-    // vide : sinon un refetch (snapshot pré-ack) écraserait la mise à jour
-    // optimiste d'un acquittement en cours.
-    const active = alertsStore.activeAlerts
-    if (active.critical.length + active.warning.length + active.info.length === 0) {
-      void alertsStore.fetchActiveAlerts()
-    }
+    detail.value = await fetchContainerUpdate(props.containerId, props.agentId)
     if (hasFeature('cve_enrichment')) {
-      await updates.fetchContainerCves(props.containerId)
+      await updates.fetchContainerCves(props.containerId, props.agentId)
     }
-  } catch {
-    // ignore
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Failed to load update details'
   } finally {
     loading.value = false
   }
@@ -85,41 +87,43 @@ async function loadDetail() {
 
 async function copyCommand() {
   if (!detail.value?.update_command) return
-  try {
-    await navigator.clipboard.writeText(detail.value.update_command)
-    copied.value = true
-    setTimeout(() => {
-      copied.value = false
-    }, 2000)
-  } catch {
-    // fallback
-  }
+  if (!(await copyText(detail.value.update_command))) return
+  copied.value = true
+  setTimeout(() => {
+    copied.value = false
+  }, 2000)
 }
 
 async function copyRollbackCommand() {
   if (!detail.value?.rollback_command) return
-  try {
-    await navigator.clipboard.writeText(detail.value.rollback_command)
-    copiedRollback.value = true
-    setTimeout(() => {
-      copiedRollback.value = false
-    }, 2000)
-  } catch {
-    // fallback
-  }
+  if (!(await copyText(detail.value.rollback_command))) return
+  copiedRollback.value = true
+  setTimeout(() => {
+    copiedRollback.value = false
+  }, 2000)
 }
 
 async function handlePin() {
-  if (detail.value?.pinned) {
-    await updates.unpinVersion(props.containerId)
-  } else {
-    if (!showPinInput.value) {
-      showPinInput.value = true
-      return
+  if (pinning.value) return
+  if (!detail.value?.pinned && !showPinInput.value) {
+    showPinInput.value = true
+    return
+  }
+  pinning.value = true
+  error.value = ''
+  try {
+    if (detail.value?.pinned) {
+      await updates.unpinVersion(props.containerId, props.agentId)
+    } else {
+      await updates.pinVersion(props.containerId, pinReason.value, props.agentId)
+      showPinInput.value = false
+      pinReason.value = ''
     }
-    await updates.pinVersion(props.containerId, pinReason.value)
-    showPinInput.value = false
-    pinReason.value = ''
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Failed to update the pin'
+    return
+  } finally {
+    pinning.value = false
   }
   await loadDetail()
 }
@@ -155,15 +159,18 @@ onMounted(loadDetail)
           <p class="text-sm font-bold text-mnt-green-400 font-mono">{{ detail.latest_tag }}</p>
         </div>
       </div>
+      <p v-if="detail.major_tag" class="mt-2 text-xs text-mnt-muted break-all" data-testid="update-major">
+        Next major: <span class="font-mono">{{ detail.major_tag }}</span>
+      </p>
+      <p
+        v-if="detail.support"
+        class="mt-1 text-xs font-bold"
+        :class="osStateTextClass(detail.support.state)"
+        data-testid="update-support"
+      >{{ osCycleText(detail.support) }}</p>
       <div class="mt-2 flex items-center gap-2">
         <span
-          class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded"
-          :class="{
-            'bg-mnt-status-down text-mnt-status-down': detail.update_type === 'major',
-            'bg-mnt-status-warn text-mnt-status-warn': detail.update_type === 'minor',
-            'bg-mnt-green-500/10 text-mnt-green-400': detail.update_type === 'patch',
-            'bg-mnt-sev-neutral-solid/10 text-mnt-muted': detail.update_type === 'digest_only',
-          }"
+          class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-mnt-sev-neutral-solid/10 text-mnt-muted"
           >{{ detail.update_type }}</span
         >
         <span
@@ -173,6 +180,9 @@ onMounted(loadDetail)
           <Pin :size="8" class="inline mr-0.5" /> Pinned
         </span>
       </div>
+      <p v-if="unorderedTag" class="mt-2 text-xs text-mnt-muted break-all" data-testid="update-unordered-tag">
+        <span class="font-mono">{{ detail.current_tag }}</span> is not a version number: a newer version is never looked up, only a new image published under this tag is reported.
+      </p>
       <p v-if="detail.pinned && detail.pin_reason" class="mt-2 text-xs text-mnt-muted italic">
         {{ detail.pin_reason }}
       </p>
@@ -252,7 +262,7 @@ onMounted(loadDetail)
     <FeatureGate
       feature="risk_scoring"
       title="Risk Score"
-      description="Instantly assess the risk of each update. A smart score combines CVE severity, breaking changes, and version jump to help you prioritize."
+      description="See how urgent each update is. The score combines the CVEs the update fixes, the support status of the running version and the update type to help you prioritize."
     >
       <div v-if="detail.risk_score > 0" class="rounded-xl p-4 border" style="background: var(--mnt-bg-surface); border-color: var(--mnt-border-default)">
         <h4 class="text-[10px] font-bold text-mnt-muted uppercase tracking-widest mb-3">
@@ -347,12 +357,15 @@ onMounted(loadDetail)
 
     <!-- Actions -->
     <div class="pt-4 border-t border-mnt-default space-y-3">
+      <InlineAlert v-if="error" severity="critical" title="Request failed" tag="">{{ error }}</InlineAlert>
+
       <!-- Pin / Unpin -->
       <div>
         <UiButton
           v-if="!showPinInput || detail.pinned"
           :variant="detail.pinned ? 'secondary' : 'primary'"
           class="w-full"
+          :loading="pinning"
           :icon="detail.pinned ? PinOff : Pin"
           @click="handlePin"
         >
@@ -360,7 +373,7 @@ onMounted(loadDetail)
         </UiButton>
         <div v-if="showPinInput && !detail.pinned">
           <TextareaInput v-model="pinReason" :rows="2" placeholder="Reason (optional)" />
-          <UiButton variant="primary" class="mt-2 w-full" @click="handlePin">
+          <UiButton variant="primary" class="mt-2 w-full" :loading="pinning" @click="handlePin">
             Confirm pin
           </UiButton>
         </div>
@@ -379,6 +392,8 @@ onMounted(loadDetail)
       </a>
     </div>
   </div>
+
+  <InlineAlert v-else-if="error" severity="critical" title="Update details unavailable" tag="">{{ error }}</InlineAlert>
 
   <div v-else class="text-center py-12">
     <p class="text-sm text-mnt-muted">No update data available</p>

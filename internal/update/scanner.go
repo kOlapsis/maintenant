@@ -5,12 +5,15 @@ package update
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kolapsis/maintenant/internal/uid"
 )
 
 // ContainerInfo holds the minimal container data needed for scanning.
@@ -30,7 +33,23 @@ type ContainerInfo struct {
 	LocallyBuilt       bool     // the runtime reports an image never pulled from nor pushed to a registry
 	PodContainer       string   // Kubernetes: the pod container that runs Image
 	SwarmService       string   // Swarm: the service the task belongs to
+	Platform           string   // "os/arch" of the host running the container, empty when unknown
 }
+
+// PinName returns the name a pin follows when the container is recreated: the Swarm service of a task, else the container name, and none for a Kubernetes workload, whose ID is stable.
+func (c ContainerInfo) PinName() string {
+	if c.RuntimeType == "kubernetes" {
+		return ""
+	}
+	if c.SwarmService != "" {
+		return c.SwarmService
+	}
+	return c.Name
+}
+
+const scanImageTimeout = 2 * time.Minute
+
+var errUnreadableImage = errors.New("image not readable from its registry")
 
 // Scanner checks containers for available updates by comparing tags and digests.
 // registryQuerier abstracts the registry operations needed by Scanner.
@@ -41,26 +60,35 @@ type registryQuerier interface {
 }
 
 type Scanner struct {
-	registry registryQuerier
-	store    UpdateStore
-	logger   *slog.Logger
-	delay    time.Duration
+	registry     registryQuerier
+	store        UpdateStore
+	logger       *slog.Logger
+	delay        time.Duration
+	imageTimeout time.Duration
 }
 
 // NewScanner creates a new registry scanner.
 func NewScanner(registry *RegistryClient, store UpdateStore, logger *slog.Logger) *Scanner {
 	return &Scanner{
-		registry: registry,
-		store:    store,
-		logger:   logger,
-		delay:    1 * time.Second,
+		registry:     registry,
+		store:        store,
+		logger:       logger,
+		delay:        1 * time.Second,
+		imageTimeout: scanImageTimeout,
 	}
 }
 
 // Scan checks all provided containers for available updates.
 func (sc *Scanner) Scan(ctx context.Context, containers []ContainerInfo) ([]UpdateResult, []ScanError) {
+	results, scanErrors, _ := sc.scan(ctx, containers)
+	return results, scanErrors
+}
+
+// scan is Scan, plus the containers whose image the registry would not show.
+func (sc *Scanner) scan(ctx context.Context, containers []ContainerInfo) ([]UpdateResult, []ScanError, []ContainerInfo) {
 	var results []UpdateResult
 	var scanErrors []ScanError
+	var unreadable []ContainerInfo
 
 	// Load exclusions
 	exclusions, err := sc.store.ListExclusions(ctx)
@@ -79,7 +107,7 @@ func (sc *Scanner) Scan(ctx context.Context, containers []ContainerInfo) ([]Upda
 		if i > 0 {
 			select {
 			case <-ctx.Done():
-				return results, scanErrors
+				return results, scanErrors, unreadable
 			case <-time.After(sc.delay):
 			}
 		}
@@ -88,7 +116,11 @@ func (sc *Scanner) Scan(ctx context.Context, containers []ContainerInfo) ([]Upda
 			"container", c.Name, "image", c.Image,
 			"index", fmt.Sprintf("%d/%d", i+1, len(containers)))
 
-		result, err := sc.scanContainer(ctx, c, exclusions)
+		result, err := sc.scanContainerWithin(ctx, c, exclusions)
+		if errors.Is(err, errUnreadableImage) {
+			unreadable = append(unreadable, c)
+			continue
+		}
 		if err != nil {
 			scanErrors = append(scanErrors, ScanError{
 				ContainerID:   c.ExternalID,
@@ -114,7 +146,16 @@ func (sc *Scanner) Scan(ctx context.Context, containers []ContainerInfo) ([]Upda
 	sc.logger.Info("scanner: finished",
 		"scanned", len(containers), "updates", len(results), "errors", len(scanErrors))
 
-	return results, scanErrors
+	return results, scanErrors, unreadable
+}
+
+func (sc *Scanner) scanContainerWithin(ctx context.Context, c ContainerInfo, exclusions []*UpdateExclusion) (*UpdateResult, error) {
+	if sc.imageTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, sc.imageTimeout)
+		defer cancel()
+	}
+	return sc.scanContainer(ctx, c, exclusions)
 }
 
 func (sc *Scanner) scanContainer(ctx context.Context, c ContainerInfo, exclusions []*UpdateExclusion) (*UpdateResult, error) {
@@ -143,7 +184,10 @@ func (sc *Scanner) scanContainer(ctx context.Context, c ContainerInfo, exclusion
 	}
 
 	// Check version pins in store
-	pin, _ := sc.store.GetVersionPin(ctx, c.ExternalID)
+	pin, err := sc.store.AdoptVersionPin(ctx, c.AgentID, c.ExternalID, c.PinName(), c.Image)
+	if err != nil {
+		return nil, fmt.Errorf("read version pin: %w", err)
+	}
 	if pin != nil {
 		sc.logger.Debug("scanner: pinned via store", "container", c.Name, "pin", pin.PinnedTag)
 		return nil, nil
@@ -187,7 +231,7 @@ func (sc *Scanner) scanContainer(ctx context.Context, c ContainerInfo, exclusion
 	if err != nil {
 		if isUnreachableImage(err) {
 			sc.logger.Debug("scanner: skipping unreachable image", "image", c.Image, "reason", err.Error())
-			return nil, nil
+			return nil, errUnreadableImage
 		}
 		return nil, fmt.Errorf("list tags: %w", err)
 	}
@@ -227,6 +271,25 @@ func (sc *Scanner) scanContainer(ctx context.Context, c ContainerInfo, exclusion
 		return sc.checkDigest(ctx, target)
 	}
 
+	majorTag := ""
+	if updateType == UpdateTypeMajor {
+		inMajorTag, inMajorType := findBestUpdate(currentTag, tags, TrackMinor)
+		switch {
+		case inMajorTag == currentTag && inMajorType == UpdateTypeDigestOnly:
+			republished, err := sc.checkDigest(ctx, target)
+			if err != nil && !errors.Is(err, errUnreadableImage) {
+				sc.logger.Warn("scanner: failed to check digest of current tag",
+					"image", fullRef, "tag", currentTag, "error", err)
+			}
+			if republished != nil {
+				republished.MajorTag = bestTag
+				return republished, nil
+			}
+		case inMajorTag != "":
+			majorTag, bestTag, updateType = bestTag, inMajorTag, inMajorType
+		}
+	}
+
 	// Semver update: a newer version tag exists
 	latest, err := sc.registry.ResolveDigests(ctx, fullRef+":"+bestTag)
 	if err != nil {
@@ -237,6 +300,7 @@ func (sc *Scanner) scanContainer(ctx context.Context, c ContainerInfo, exclusion
 	result := &UpdateResult{
 		ContainerID:    c.ExternalID,
 		ContainerUID:   c.UID,
+		AgentID:        uid.Agent(c.AgentID),
 		ContainerName:  c.Name,
 		Image:          c.Image,
 		CurrentTag:     currentTag,
@@ -244,6 +308,7 @@ func (sc *Scanner) scanContainer(ctx context.Context, c ContainerInfo, exclusion
 		Registry:       registry,
 		LatestTag:      bestTag,
 		LatestDigest:   latest.Digest,
+		MajorTag:       majorTag,
 		UpdateType:     updateType,
 		HasUpdate:      true,
 		PreviousDigest: target.runningDigest,
@@ -273,7 +338,7 @@ func (sc *Scanner) checkDigest(ctx context.Context, t scanTarget) (*UpdateResult
 		if isUnreachableImage(err) {
 			sc.logger.Debug("scanner: skipping unreachable tag",
 				"container", c.Name, "tag", t.currentTag, "reason", err.Error())
-			return nil, nil
+			return nil, errUnreadableImage
 		}
 		return nil, fmt.Errorf("get digest: %w", err)
 	}
@@ -289,7 +354,7 @@ func (sc *Scanner) checkDigest(ctx context.Context, t scanTarget) (*UpdateResult
 	if err != nil {
 		return nil, err
 	}
-	if current == "" || remote.Contains(current) {
+	if current == "" || remote.Contains(current) || sc.samePlatformImages(ctx, t, current, remote) {
 		return nil, nil
 	}
 
@@ -300,6 +365,7 @@ func (sc *Scanner) checkDigest(ctx context.Context, t scanTarget) (*UpdateResult
 	return &UpdateResult{
 		ContainerID:    c.ExternalID,
 		ContainerUID:   c.UID,
+		AgentID:        uid.Agent(c.AgentID),
 		ContainerName:  c.Name,
 		Image:          c.Image,
 		CurrentTag:     t.currentTag,
@@ -314,6 +380,33 @@ func (sc *Scanner) checkDigest(ctx context.Context, t scanTarget) (*UpdateResult
 	}, nil
 }
 
+// samePlatformImages reports whether the index the container runs and the one its tag points at now list the same images for the container's platform.
+func (sc *Scanner) samePlatformImages(ctx context.Context, t scanTarget, current string, remote RemoteDigests) bool {
+	platform := t.container.Platform
+	if platform == "" {
+		return false
+	}
+	previous, err := sc.registry.ResolveDigests(ctx, t.fullRef+"@"+current)
+	if err != nil {
+		sc.logger.Debug("scanner: running index unavailable, cannot compare its platform images",
+			"container", t.container.Name, "digest", shortDigest(current), "error", err)
+		return false
+	}
+	running := platformDigests(previous, platform)
+	return len(running) > 0 && slices.Equal(running, platformDigests(remote, platform))
+}
+
+func platformDigests(d RemoteDigests, platform string) []string {
+	var digests []string
+	for digest, p := range d.Platforms {
+		if p == platform || strings.HasPrefix(p, platform+"/") {
+			digests = append(digests, digest)
+		}
+	}
+	slices.Sort(digests)
+	return digests
+}
+
 // currentDigest returns the digest the container runs and records it as the container's baseline,
 // under the tag's multi-platform digest when the two name the same release. When the runtime does
 // not report it, the baseline stands in: the last digest the container was seen running, else the
@@ -322,7 +415,7 @@ func (sc *Scanner) currentDigest(ctx context.Context, t scanTarget, remote Remot
 	c := t.container
 	current := t.runningDigest
 	if current == "" {
-		baseline, err := sc.store.GetDigestBaseline(ctx, c.ExternalID)
+		baseline, err := sc.store.GetDigestBaseline(ctx, c.AgentID, c.ExternalID)
 		if err != nil {
 			return "", fmt.Errorf("get digest baseline: %w", err)
 		}
@@ -340,6 +433,7 @@ func (sc *Scanner) currentDigest(ctx context.Context, t scanTarget, remote Remot
 	}
 	if err := sc.store.UpsertDigestBaseline(ctx, &DigestBaseline{
 		ContainerID:  c.ExternalID,
+		AgentID:      c.AgentID,
 		Image:        c.Image,
 		Tag:          t.currentTag,
 		RemoteDigest: recorded,
@@ -372,6 +466,7 @@ func runningImage(c ContainerInfo) UpdateResult {
 	return UpdateResult{
 		ContainerID:   c.ExternalID,
 		ContainerUID:  c.UID,
+		AgentID:       uid.Agent(c.AgentID),
 		ContainerName: c.Name,
 		Image:         c.Image,
 		CurrentTag:    tag,

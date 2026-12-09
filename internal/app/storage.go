@@ -198,7 +198,7 @@ func (a *App) startInstanceHeartbeat(ctx context.Context) {
 		return
 	}
 
-	go func() {
+	a.background.Go(func() {
 		if !a.registerWithRetry(ctx) {
 			return
 		}
@@ -224,7 +224,7 @@ func (a *App) startInstanceHeartbeat(ctx context.Context) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // registerWithRetry inserts this instance's row, retrying until it lands or ctx is done.
@@ -295,7 +295,7 @@ func (a *App) startStorageSupervisor(ctx context.Context) {
 	}
 	a.broadcastStorageAvailability()
 
-	go func() {
+	a.background.Go(func() {
 		ticker := time.NewTicker(storageProbeInterval)
 		defer ticker.Stop()
 		for {
@@ -317,7 +317,7 @@ func (a *App) startStorageSupervisor(ctx context.Context) {
 				a.broadcastStorageAvailability()
 			}
 		}
-	}()
+	})
 }
 
 // broadcastStorageAvailability pushes the storage state to connected clients.

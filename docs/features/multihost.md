@@ -211,7 +211,9 @@ After authentication the agent collects and pushes events continuously:
 
 A Kubernetes agent sends the cluster topology, the host metrics of the node it runs on and the host operating system. Endpoint and certificate labels are read from Docker containers only.
 
-Endpoints are probed by the agent, from its own network, with the `timeout` and `interval` of their labels. A certificate scan reports the leaf certificate only: expiry alerts work, while the chain, hostname and OCSP checks do not run for certificates scanned by an agent.
+When the agent stays connected but its runtime no longer answers (the event stream is lost, or three discoveries fail in a row), it tells the server. The containers and Kubernetes objects of that host are then shown as stale, with their last known state and the mention "Runtime unreachable", until the runtime answers again. A Warning alert (source `agent`, type `runtime_unreachable`) is raised for that agent and resolved when it reports that the runtime answers again, or when it disconnects.
+
+Endpoints are probed by the agent, from its own network, with the `timeout` and `interval` of their labels. A certificate scan checks the chain and the hostname on the agent and reports the leaf certificate with both results: expiry, chain and hostname alerts work, while OCSP is not checked for certificates scanned by an agent. The chain is checked against the agent's own trust store, so an internal certificate signed by a private CA is reported as an invalid chain unless that CA is given to the agent through `MAINTENANT_CA_CERT` (see below). An agent too old to report these results sends none, and the server then treats the chain and the hostname as valid.
 
 ### Trusting a private CA
 
@@ -233,7 +235,7 @@ The server enforces a per-agent limit of **1 000 events/second** (token bucket).
 
 ### Clock checks
 
-The server refuses an event observed more than 60 seconds ahead of its own clock, or more than 24 hours in the past. Keep agent clocks in sync (the handshake tolerates 5 minutes of skew, events far less).
+The server refuses an event observed more than 5 minutes ahead of its own clock (the same tolerance as the handshake), or more than 24 hours in the past. A refused event is acknowledged and dropped, the agent logs the refusal, and the server counts it in the agent's `rejected_events` (`GET /api/v1/agents`, MCP `list_agents`). Keep agent clocks in sync.
 
 ---
 
@@ -272,9 +274,15 @@ the restart counter or bring back an archived container. A container that only
 appears in the replay (the fresh inventory did not list it, so it is gone) is
 recorded as archived history.
 
-Delivery is at-least-once. A stream that breaks mid-replay resends everything
-past the last acknowledgement, so the server may see an event twice. Records are
-keyed by the event, so a duplicate rewrites the same row instead of adding one.
+Delivery is at-least-once. The server acknowledges an event once it has handled
+it, or once it refused it for good (an invalid event, an observation time out of
+range). When its database cannot store a container state or health change, it
+closes the stream without acknowledging it, and the agent reconnects and resends
+from that event; a server that shuts down closes the streams before its database,
+so nothing is acknowledged that was not written. A stream
+that breaks mid-replay resends everything past the last acknowledgement, so the
+server may see an event twice. Records are keyed by the event, so a duplicate
+rewrites the same row instead of adding one.
 
 ### Limits
 
@@ -368,7 +376,7 @@ The Agents page shows each agent's runtime (the one the agent detected, reported
 |---------|-----------|
 | Transport encryption | TLS at the gRPC listener, or h2c behind a trusted reverse proxy (`MAINTENANT_GRPC_TLS_INSECURE=true`). Plaintext mode is explicit opt-in, not the default. A private CA is trusted through `MAINTENANT_CA_CERT`. |
 | Per-stream authentication | Ed25519 challenge-response, fresh nonce per connection |
-| Clock skew tolerance | ±5 minutes between agent and server clocks for the handshake |
+| Clock skew tolerance | ±5 minutes between agent and server clocks, for the handshake and for the observation time of each event |
 | Token exposure | Cleartext shown once at creation, stored hashed, masked in subsequent reads |
 | Key compromise | Revoke the agent from the UI; re-enrolling generates a new keypair |
 | Edition enforcement | All `/api/v1/agents/*` endpoints return `403 EDITION_REQUIRED` below Personal, naming the capability and the edition that grants it |
@@ -384,12 +392,14 @@ These bounds are fixed, not configurable:
 | Connection handshake | 30 s | the connection is closed |
 | Connection without any stream | 5 min | closed with `GOAWAY`; the agent reconnects. Server keep-alive pings every 60 s |
 | Authentication of a `Push` stream, from the challenge to a verified answer | 30 s | `DeadlineExceeded` `authentication timed out`, the stream is closed |
-| `RegisterAgent` calls and `Push` openings per source address | 10 per minute, burst of 10 | `ResourceExhausted` `too many connection attempts from this address` |
+| `RegisterAgent` calls and `Push` openings that do not authenticate, per source address | 10 per minute, burst of 10 | `ResourceExhausted` `too many connection attempts from this address` |
 | `hostname` / `os_arch` / `agent_version` at enrollment | 253 / 32 / 64 characters | `InvalidArgument` naming the field |
 | Containers in one inventory | 10,000 | the inventory is refused whole (`invalid_argument` stream error), nothing is written |
 | Labels on one container | 256 labels | same as above |
+| Containers kept for one agent, archived ones included | 10,000 | when a new container arrives at the limit, the server deletes that agent's 1,000 longest-archived containers with their history to make room; a new container is refused (`invalid_argument` stream error, not replayed) only when the agent has 10,000 containers that are not archived |
+| Label-declared certificate monitors of one agent | 10,000 | a scan for a new `host:port` is refused the same way |
 
-`agent_id` must be a UUID, at enrollment and in the authentication answer; it is stored and matched in lower case. An unknown enrollment token is refused with `NotFound` by a read, before any write transaction. The per-address quota applies only before authentication, and it is keyed on the TCP peer address: agents behind the same NAT, or a gRPC listener behind a TCP proxy, share one quota. Authenticated streams keep their per-agent event limit (`MAINTENANT_AGENT_RATE_LIMIT_PER_SECOND`).
+`agent_id` must be a UUID, at enrollment and in the authentication answer; it is stored and matched in lower case. An unknown enrollment token is refused with `NotFound` by a read, before any write transaction. The per-address quota applies only before authentication, and it is keyed on the TCP peer address: agents behind the same NAT, or a gRPC listener behind a TCP proxy, share one quota. A `Push` that authenticates gets its attempt back, so agents reconnecting together after a server restart do not use it up; while the quota of an address is empty, every opening from that address is refused, including those of enrolled agents. Authenticated streams keep their per-agent event limit (`MAINTENANT_AGENT_RATE_LIMIT_PER_SECOND`).
 
 ### `--grpc-insecure-skip-tls-verify`
 

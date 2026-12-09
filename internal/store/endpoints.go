@@ -168,7 +168,8 @@ func (s *EndpointStore) ListEndpointsByExternalID(ctx context.Context, agentID, 
 
 func (s *EndpointStore) DeactivateEndpoint(ctx context.Context, id string) error {
 	_, err := s.writer.Exec(ctx,
-		`UPDATE endpoints SET active=0, last_seen_at=? WHERE id=?`, time.Now().Unix(), id)
+		`UPDATE endpoints SET active=0, last_seen_at=?, status='unknown', alert_state='normal',
+			consecutive_failures=0, consecutive_successes=0 WHERE id=?`, time.Now().Unix(), id)
 	if err != nil {
 		return fmt.Errorf("deactivate endpoint %s: %w", id, err)
 	}
@@ -260,15 +261,6 @@ func (s *EndpointStore) deleteCheckResultsBefore(ctx context.Context, before tim
 }
 
 func (s *EndpointStore) DeleteInactiveEndpointsBefore(ctx context.Context, before time.Time) (int64, error) {
-	// First, delete check results for inactive endpoints
-	_, err := s.writer.Exec(ctx,
-		`DELETE FROM check_results WHERE endpoint_id IN (
-			SELECT id FROM endpoints WHERE active=0 AND last_seen_at<?
-		)`, before.Unix())
-	if err != nil {
-		return 0, fmt.Errorf("delete check results for inactive endpoints: %w", err)
-	}
-
 	res, err := s.writer.Exec(ctx,
 		`DELETE FROM endpoints WHERE active=0 AND last_seen_at<?`, before.Unix())
 	if err != nil {
@@ -326,10 +318,6 @@ func (s *EndpointStore) UpdateStandaloneEndpoint(ctx context.Context, id string,
 // whatever its source. The caller decides what may be deleted; see
 // endpoint.Service.Delete.
 func (s *EndpointStore) DeleteEndpoint(ctx context.Context, id string) error {
-	if _, err := s.writer.Exec(ctx, `DELETE FROM check_results WHERE endpoint_id=?`, id); err != nil {
-		return fmt.Errorf("delete check results for endpoint %s: %w", id, err)
-	}
-
 	res, err := s.writer.Exec(ctx, `DELETE FROM endpoints WHERE id=?`, id)
 	if err != nil {
 		return fmt.Errorf("delete endpoint %s: %w", id, err)
@@ -342,12 +330,6 @@ func (s *EndpointStore) DeleteEndpoint(ctx context.Context, id string) error {
 
 // DeleteStandaloneEndpoint permanently removes a standalone endpoint and its check results.
 func (s *EndpointStore) DeleteStandaloneEndpoint(ctx context.Context, id string) error {
-	// Delete check results first
-	_, err := s.writer.Exec(ctx, `DELETE FROM check_results WHERE endpoint_id=?`, id)
-	if err != nil {
-		return fmt.Errorf("delete check results for standalone endpoint %s: %w", id, err)
-	}
-
 	res, err := s.writer.Exec(ctx,
 		`DELETE FROM endpoints WHERE id=? AND source='standalone'`, id)
 	if err != nil {
@@ -454,17 +436,17 @@ func (s *EndpointStore) GetSparklineData(ctx context.Context, limit int) (map[st
 		limit = 20
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT endpoint_id, response_time_ms
-		FROM (
-			SELECT endpoint_id, response_time_ms,
-				ROW_NUMBER() OVER (PARTITION BY endpoint_id ORDER BY timestamp DESC) AS rn
-			FROM check_results
-			WHERE endpoint_id IN (SELECT id FROM endpoints WHERE active=1)
-				AND response_time_ms IS NOT NULL
-		)
-		WHERE rn <= ?
-		ORDER BY endpoint_id, rn DESC
-	`, limit)
+		SELECT c.endpoint_id, c.response_time_ms
+		FROM endpoints e
+		JOIN check_results c ON c.endpoint_id = e.id
+		WHERE e.active = 1
+			AND c.response_time_ms IS NOT NULL
+			AND c.timestamp >= COALESCE((
+				SELECT timestamp FROM check_results
+				WHERE endpoint_id = e.id AND response_time_ms IS NOT NULL
+				ORDER BY timestamp DESC LIMIT 1 OFFSET ?), 0)
+		ORDER BY c.endpoint_id, c.timestamp
+	`, limit-1)
 	if err != nil {
 		return nil, fmt.Errorf("get sparkline data: %w", err)
 	}

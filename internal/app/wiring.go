@@ -16,6 +16,7 @@ import (
 	"github.com/kolapsis/maintenant/internal/event"
 	"github.com/kolapsis/maintenant/internal/extension"
 	"github.com/kolapsis/maintenant/internal/heartbeat"
+	"github.com/kolapsis/maintenant/internal/redact"
 	"github.com/kolapsis/maintenant/internal/security"
 	"github.com/kolapsis/maintenant/internal/uid"
 	"github.com/kolapsis/maintenant/internal/update"
@@ -92,6 +93,7 @@ func certificateRecoveryEvent(m map[string]any) alert.Event {
 func (a *App) wireAlertCallbacks(alertDetector *alert.EndpointAlertDetector) {
 	if a.downDetector != nil {
 		a.downDetector.SetEmitter(a.emitAlert)
+		a.downDetector.SetSilenced(a.alertEngine.SilencedAlerts)
 	}
 	a.wireContainerEvents()
 	a.wireEndpointEvents(alertDetector)
@@ -166,12 +168,16 @@ func restartAlertEvent(ra *alert.RestartAlert) alert.Event {
 
 // restartRecoveryEvent resolves a container's restart_loop alert. Caller sets Timestamp.
 func restartRecoveryEvent(m map[string]any) alert.Event {
+	msg := fmt.Sprintf("Container %s restart rate returned to normal", toString(m["container_name"]))
+	if state, _ := m["state"].(container.ContainerState); state == container.StateCompleted {
+		msg = fmt.Sprintf("Container %s stopped cleanly, it no longer restarts", toString(m["container_name"]))
+	}
 	return alert.Event{
 		Source:     alert.SourceContainer,
 		AlertType:  restartLoopAlertType,
 		Severity:   alert.SeverityInfo,
 		IsRecover:  true,
-		Message:    fmt.Sprintf("Container %s restart rate returned to normal", toString(m["container_name"])),
+		Message:    msg,
 		EntityType: "container",
 		EntityID:   toString(m["container_id"]),
 		EntityName: toString(m["container_name"]),
@@ -179,7 +185,7 @@ func restartRecoveryEvent(m map[string]any) alert.Event {
 	}
 }
 
-// containerHealthEvent builds the alert of a healthy/unhealthy transition, false for any other change. Caller sets Timestamp.
+// containerHealthEvent builds the alert of a change to unhealthy, or the recovery of a change to healthy or of an unhealthy container that stopped, false for any other change. Caller sets Timestamp.
 func containerHealthEvent(m map[string]any) (alert.Event, bool) {
 	prev, _ := m["previous_health"].(*container.HealthStatus)
 	newH, _ := m["health_status"].(container.HealthStatus)
@@ -193,13 +199,17 @@ func containerHealthEvent(m map[string]any) (alert.Event, bool) {
 		Details:    m,
 	}
 	switch {
-	case prev != nil && *prev == container.HealthHealthy && newH == container.HealthUnhealthy:
+	case newH == container.HealthUnhealthy && (prev == nil || *prev != container.HealthUnhealthy):
 		evt.Severity = alert.SeverityWarning
 		evt.Message = "Container became unhealthy"
-	case prev != nil && *prev == container.HealthUnhealthy && newH == container.HealthHealthy:
+	case newH == container.HealthHealthy:
 		evt.Severity = alert.SeverityInfo
 		evt.IsRecover = true
 		evt.Message = "Container recovered to healthy"
+	case newH == "" && prev != nil && *prev == container.HealthUnhealthy:
+		evt.Severity = alert.SeverityInfo
+		evt.IsRecover = true
+		evt.Message = "Container stopped, its health check no longer runs"
 	default:
 		return evt, false
 	}
@@ -289,15 +299,15 @@ func endpointTrustEvent(ep *endpoint.Endpoint, result endpoint.CheckResult) (ale
 	switch {
 	case result.Degraded:
 		evt.Severity = alert.SeverityWarning
-		evt.Message = fmt.Sprintf("Endpoint %s is reachable but its certificate is not trusted: %s", ep.Target, result.DegradedReason)
+		evt.Message = fmt.Sprintf("Endpoint %s is reachable but its certificate is not trusted: %s", redact.URL(ep.Target), redact.Text(result.DegradedReason))
 		evt.Details = map[string]any{
-			"target": ep.Target,
-			"reason": result.DegradedReason,
+			"target": redact.URL(ep.Target),
+			"reason": redact.Text(result.DegradedReason),
 		}
 	case result.Success:
 		evt.Severity = alert.SeverityInfo
 		evt.IsRecover = true
-		evt.Message = fmt.Sprintf("Endpoint %s now presents a trusted certificate", ep.Target)
+		evt.Message = fmt.Sprintf("Endpoint %s now presents a trusted certificate", redact.URL(ep.Target))
 	default:
 		return evt, false
 	}
@@ -310,31 +320,32 @@ func endpointThresholdAlert(ep *endpoint.Endpoint, al *alert.EndpointAlert) (ale
 	if entityName == "" {
 		entityName = ep.Name
 	}
+	target, lastError := redact.URL(al.Target), redact.Text(al.LastError)
 	if al.Type == "alert" {
 		evt := alert.Event{
 			Source:     alert.SourceEndpoint,
 			AlertType:  "consecutive_failure",
 			Severity:   alert.SeverityCritical,
-			Message:    fmt.Sprintf("Endpoint %s failed %d consecutive checks", al.Target, al.Failures),
+			Message:    fmt.Sprintf("Endpoint %s failed %d consecutive checks", target, al.Failures),
 			EntityType: "endpoint",
 			EntityID:   al.EndpointID,
 			EntityName: entityName,
 			AgentID:    ep.AgentID,
 			Details: map[string]any{
-				"target":     al.Target,
+				"target":     target,
 				"failures":   al.Failures,
 				"threshold":  al.Threshold,
-				"last_error": al.LastError,
+				"last_error": lastError,
 			},
 			Timestamp: al.Timestamp,
 		}
 		return evt, "endpoint.alert", map[string]any{
 			"endpoint_id":          al.EndpointID,
 			"container_name":       al.ContainerName,
-			"target":               al.Target,
+			"target":               target,
 			"consecutive_failures": al.Failures,
 			"threshold":            al.Threshold,
-			"last_error":           al.LastError,
+			"last_error":           lastError,
 			"timestamp":            al.Timestamp,
 		}
 	}
@@ -343,13 +354,13 @@ func endpointThresholdAlert(ep *endpoint.Endpoint, al *alert.EndpointAlert) (ale
 		AlertType:  "consecutive_failure",
 		Severity:   alert.SeverityInfo,
 		IsRecover:  true,
-		Message:    fmt.Sprintf("Endpoint %s recovered after %d consecutive successes", al.Target, al.Successes),
+		Message:    fmt.Sprintf("Endpoint %s recovered after %d consecutive successes", target, al.Successes),
 		EntityType: "endpoint",
 		EntityID:   al.EndpointID,
 		EntityName: entityName,
 		AgentID:    ep.AgentID,
 		Details: map[string]any{
-			"target":    al.Target,
+			"target":    target,
 			"successes": al.Successes,
 			"threshold": al.Threshold,
 		},
@@ -358,7 +369,7 @@ func endpointThresholdAlert(ep *endpoint.Endpoint, al *alert.EndpointAlert) (ale
 	return evt, "endpoint.recovery", map[string]any{
 		"endpoint_id":           al.EndpointID,
 		"container_name":        al.ContainerName,
-		"target":                al.Target,
+		"target":                target,
 		"consecutive_successes": al.Successes,
 		"threshold":             al.Threshold,
 		"timestamp":             al.Timestamp,
@@ -440,11 +451,24 @@ func certificateAlertEvent(m map[string]any) alert.Event {
 	if s, ok := m["severity"].(string); ok && s != "" {
 		severity = s
 	}
+	msg := fmt.Sprintf("Certificate alert (%s) for %v:%v", certAlertType, m["hostname"], m["port"])
+	_, reminder := m["threshold_days"]
+	if days, ok := m["days_remaining"].(int); ok && reminder {
+		left := fmt.Sprintf("%d days", days)
+		switch {
+		case days < 1:
+			left = "less than a day"
+		case days == 1:
+			left = "1 day"
+		}
+		msg = fmt.Sprintf("Certificate for %v:%v expires in %s", m["hostname"], m["port"], left)
+	}
 	return alert.Event{
 		Source:     alert.SourceCertificate,
 		AlertType:  certAlertType,
 		Severity:   severity,
-		Message:    fmt.Sprintf("Certificate alert (%s) for %v:%v", certAlertType, m["hostname"], m["port"]),
+		Renotify:   reminder,
+		Message:    msg,
 		EntityType: "certificate",
 		EntityID:   toString(m["monitor_id"]),
 		EntityName: toString(m["hostname"]),
@@ -559,6 +583,9 @@ func updateDetectedAlert(m map[string]any, withChangelog bool) alert.Event {
 		"latest_tag":  m["latest_tag"],
 		"update_type": m["update_type"],
 	}
+	if v, ok := m["major_tag"]; ok {
+		details["major_tag"] = v
+	}
 	// The changelog capability decides whether the richer fields ride along.
 	if withChangelog {
 		for _, k := range []string{"update_command", "rollback_command", "changelog_url", "has_breaking_changes"} {
@@ -626,13 +653,11 @@ func updateResolvedAlert(m map[string]any) alert.Event {
 
 // wireUpdateCallback wires the update service event callback.
 func (a *App) wireUpdateCallback() {
-	alertCh := a.alertEngine.EventChannel()
 	ctx := context.Background()
 
 	sendAlert := func(evt alert.Event) {
 		evt.Timestamp = time.Now()
-		alertCh <- evt
-		a.statusSvc.HandleAlertEvent(ctx, evt)
+		a.emitAlert(evt)
 	}
 
 	a.updateSvc.SetEventCallback(func(eventType string, data any) {
@@ -680,14 +705,6 @@ func (a *App) agentName(ctx context.Context, agentID string) string {
 
 // wirePostureCallbacks wires the security posture scoring callbacks.
 func (a *App) wirePostureCallbacks() {
-	alertCh := a.alertEngine.EventChannel()
-	ctx := context.Background()
-
-	sendAlert := func(evt alert.Event) {
-		alertCh <- evt
-		a.statusSvc.HandleAlertEvent(ctx, evt)
-	}
-
 	a.scorer.SetPostureAlertCallback(func(score int, previousScore int, color string, isBreach bool) {
 		severity := alert.SeverityWarning
 		if score < a.scorer.Threshold()-20 {
@@ -698,7 +715,7 @@ func (a *App) wirePostureCallbacks() {
 			severity = alert.SeverityInfo
 			msg = fmt.Sprintf("Infrastructure security score recovered to %d (threshold: %d)", score, a.scorer.Threshold())
 		}
-		sendAlert(alert.Event{
+		a.emitAlert(alert.Event{
 			Source:     alert.SourceSecurity,
 			AlertType:  alert.AlertTypePostureThreshold,
 			Severity:   severity,
@@ -786,6 +803,45 @@ func agentLifecycleEvent(agentID, name, reason string, connected bool) alert.Eve
 	return evt
 }
 
+// agentRuntimeEvent builds the alert raised while a connected agent reports that its container runtime stopped answering, or its recovery.
+func agentRuntimeEvent(agentID, name string, unreachable bool) alert.Event {
+	evt := alert.Event{
+		Source:     alert.SourceAgent,
+		AlertType:  "runtime_unreachable",
+		EntityType: "agent",
+		EntityID:   agentID,
+		EntityName: name,
+		AgentID:    agentID,
+	}
+	if unreachable {
+		evt.Severity = alert.SeverityWarning
+		evt.Message = fmt.Sprintf("Agent %s is connected but its container runtime stopped answering", name)
+		evt.Details = map[string]any{"agent_id": agentID}
+		return evt
+	}
+	evt.Severity = alert.SeverityInfo
+	evt.IsRecover = true
+	evt.Message = fmt.Sprintf("The container runtime of agent %s answers again", name)
+	return evt
+}
+
+// agentAlertEvents translates what the session registry tells about an agent into the alert events to emit.
+func agentAlertEvents(agentID, name, reason string, connected bool) []alert.Event {
+	switch reason {
+	case "runtime_unreachable":
+		return []alert.Event{agentRuntimeEvent(agentID, name, true)}
+	case "runtime_reachable":
+		return []alert.Event{agentRuntimeEvent(agentID, name, false)}
+	}
+	lifecycle := agentLifecycleEvent(agentID, name, reason, connected)
+	if connected {
+		return []alert.Event{lifecycle}
+	}
+	gone := agentRuntimeEvent(agentID, name, false)
+	gone.Message = lifecycle.Message
+	return []alert.Event{lifecycle, gone}
+}
+
 // wireAgentLifecycleAlerts raises a Warning alert when a remote agent's stream
 // drops unexpectedly (network outage, or stale liveness past the threshold) and
 // resolves it when the agent reconnects. Intentional removals (revoke/delete)
@@ -795,7 +851,6 @@ func (a *App) wireAgentLifecycleAlerts() {
 		return
 	}
 	ctx := context.Background()
-	alertCh := a.alertEngine.EventChannel()
 
 	a.agentSessions.SetLifecycleAlertHook(func(agentID, reason string, connected bool) {
 		// Suppress the disconnect storm when the whole server is going down.
@@ -803,17 +858,21 @@ func (a *App) wireAgentLifecycleAlerts() {
 			return
 		}
 
-		evt := agentLifecycleEvent(agentID, a.agentName(ctx, agentID), reason, connected)
-		evt.Timestamp = time.Now()
-
-		alertCh <- evt
-		a.statusSvc.HandleAlertEvent(ctx, evt)
+		now := time.Now()
+		for _, evt := range agentAlertEvents(agentID, a.agentName(ctx, agentID), reason, connected) {
+			evt.Timestamp = now
+			a.emitAlert(evt)
+		}
 	})
 }
 
-// emitAlert pushes an event into the alert engine and the status page.
+// emitAlert pushes an event into the alert engine and the status page, and drops it once the app has stopped.
 func (a *App) emitAlert(evt alert.Event) {
-	a.alertEngine.EventChannel() <- evt
+	select {
+	case a.alertEngine.EventChannel() <- evt:
+	case <-a.stopped:
+		return
+	}
 	a.statusSvc.HandleAlertEvent(context.Background(), evt)
 }
 
@@ -859,14 +918,14 @@ func (a *App) startOSEOL(ctx context.Context) {
 		a.eolSvc.SeedSeverities(alerts)
 	}
 
-	go func() {
+	a.background.Go(func() {
 		if err := a.eolSvc.RefreshLocalOS(ctx); err != nil {
 			a.logger.Warn("local os identity not stored", "error", err)
 		}
 		if err := a.eolSvc.Start(ctx); err != nil {
 			a.logger.Error("os end-of-support service stopped", "error", err)
 		}
-	}()
+	})
 }
 
 func onHost(containerName string, m map[string]any) string {

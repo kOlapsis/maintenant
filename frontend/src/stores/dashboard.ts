@@ -14,6 +14,8 @@ import { useHostLabel } from '@/composables/useHostLabel'
 import { useFleetRuntimes } from '@/composables/useFleetRuntimes'
 import { buildUnifiedAttention } from '@/composables/attentionAggregator'
 import { apiFetch } from '@/services/apiFetch'
+import { staleLabel } from '@/utils/staleCause'
+import { certDaysRemaining } from '@/utils/certFormat'
 import { sseBus } from '@/services/sseBus'
 import type { Container } from '@/services/containerApi'
 import type { Endpoint } from '@/services/endpointApi'
@@ -47,7 +49,7 @@ export interface UnifiedMonitor {
 }
 
 function containerStatus(c: Container): { status: UnifiedStatus; label: string } {
-  if (c.stale) return { status: 'unknown', label: 'Agent offline' }
+  if (c.stale) return { status: 'unknown', label: staleLabel(c) }
   if (c.state === 'paused') return { status: 'paused', label: 'Paused' }
   if (c.state === 'completed') return { status: 'paused', label: 'Completed' }
   if (c.state === 'running') {
@@ -78,7 +80,7 @@ function heartbeatStatus(h: Heartbeat): { status: UnifiedStatus; label: string }
 
 function certStatus(c: CertMonitor): { status: UnifiedStatus; label: string } {
   if (c.limited) return { status: 'unknown', label: 'Not monitored' }
-  const days = c.latest_check?.days_remaining
+  const days = certDaysRemaining(c)
   if (days != null) {
     if (days < 3) return { status: 'down', label: `${days}d left` }
     if (days < 30) return { status: 'warning', label: `${days}d left` }
@@ -95,7 +97,7 @@ function certStatus(c: CertMonitor): { status: UnifiedStatus; label: string } {
 // "the service you monitor" — so it maps onto the same unified status set.
 function workloadStatus(w: K8sWorkload): { status: UnifiedStatus; label: string } {
   // The reporting agent is offline — its last-known status is no longer live.
-  if (w.stale) return { status: 'unknown', label: 'Agent offline' }
+  if (w.stale) return { status: 'unknown', label: staleLabel(w) }
   switch (w.status) {
     case 'healthy':
       return { status: 'ok', label: 'Healthy' }
@@ -192,7 +194,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
       })
     }
 
-    for (const e of endpoints.endpoints) {
+    for (const e of endpoints.endpoints.filter((ep) => ep.active)) {
       const s = endpointStatus(e)
       const epSparkline = sparklines.value[`endpoint:${e.id}`]
       result.push({
@@ -235,7 +237,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
 
     for (const c of certificates.certificates) {
       const s = certStatus(c)
-      const days = c.latest_check?.days_remaining
+      const days = certDaysRemaining(c)
       result.push({
         id: `certificate:${c.id}`,
         type: 'certificate',
@@ -330,6 +332,21 @@ export const useDashboardStore = defineStore('dashboard', () => {
     return incidents
   })
 
+  const unavailableLists = computed(() => {
+    const lists: [string, string | null][] = [
+      ['containers', containers.error],
+      ['endpoints', endpoints.error],
+      ['heartbeats', heartbeats.error],
+      ['certificates', certificates.error],
+      ['alerts', alertsStore.activeAlertsError],
+    ]
+    if (kubernetesInScope.value) lists.push(['workloads', kubernetes.error])
+    return {
+      failed: lists.filter(([, err]) => err).map(([name]) => name),
+      total: lists.length,
+    }
+  })
+
   function fetchWorkloadsIfInScope() {
     return kubernetesInScope.value ? kubernetes.fetchWorkloadsList() : Promise.resolve()
   }
@@ -372,6 +389,12 @@ export const useDashboardStore = defineStore('dashboard', () => {
     if (kubernetesInScope.value) kubernetes.fetchWorkloadsList()
   }
 
+  function onAgentConnectivityChanged() {
+    containers.fetchContainers()
+    endpoints.fetchEndpoints()
+    onWorkloadTopologyChanged()
+  }
+
   function connectAllSSE() {
     containers.connectSSE()
     endpoints.connectSSE()
@@ -381,6 +404,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
     resourcesStore.connectSSE()
     sseBus.on('kubernetes.workload_changed', onWorkloadTopologyChanged)
     sseBus.on('kubernetes.topology_changed', onWorkloadTopologyChanged)
+    sseBus.on('agent.connected', onAgentConnectivityChanged)
+    sseBus.on('agent.disconnected', onAgentConnectivityChanged)
+    sseBus.on('agent.updated', onAgentConnectivityChanged)
 
     // Refresh sparklines every 60s
     if (!sparklineInterval) {
@@ -398,6 +424,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
     resourcesStore.disconnectSSE()
     sseBus.off('kubernetes.workload_changed', onWorkloadTopologyChanged)
     sseBus.off('kubernetes.topology_changed', onWorkloadTopologyChanged)
+    sseBus.off('agent.connected', onAgentConnectivityChanged)
+    sseBus.off('agent.disconnected', onAgentConnectivityChanged)
+    sseBus.off('agent.updated', onAgentConnectivityChanged)
 
     if (sparklineInterval) {
       clearInterval(sparklineInterval)
@@ -440,6 +469,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     heartbeatSummary,
     certificateSummary,
     activeIncidents,
+    unavailableLists,
     fetchAll,
     refetchForFilter,
     connectAllSSE,

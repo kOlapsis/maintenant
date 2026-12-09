@@ -5,11 +5,12 @@ package mcp
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"github.com/kolapsis/maintenant/internal/container"
 	"github.com/kolapsis/maintenant/internal/extension"
 	"github.com/kolapsis/maintenant/internal/security"
+	"github.com/kolapsis/maintenant/internal/uid"
 	"github.com/kolapsis/maintenant/internal/update"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -67,6 +68,26 @@ type containerCVEList struct {
 	CVEs        []*update.ContainerCVE `json:"cves"`
 }
 
+const ambiguousContainer = "invalid input: several agents run a container with this external id, pass its id field from list_containers as container_id"
+
+// containerRef resolves a container_id input, the internal id of list_containers or else an external id, to its agent and external id.
+func containerRef(ctx context.Context, svc *Services, id string) (agentID, externalID string, err error) {
+	if svc.Containers != nil {
+		c, err := svc.Containers.GetContainer(ctx, id)
+		if err != nil {
+			return "", "", err
+		}
+		if c != nil {
+			return c.AgentID, c.ExternalID, nil
+		}
+	}
+	if svc.UpdateStore == nil {
+		return uid.LocalAgent, id, nil
+	}
+	agentID, err = svc.UpdateStore.ContainerAgent(ctx, id)
+	return agentID, id, err
+}
+
 func evaluationState(e *update.CVEEvaluation) string {
 	if e == nil {
 		return security.EvaluationNotEvaluated
@@ -99,7 +120,7 @@ func getSecurityInsightsHandler(svc *Services) gomcp.ToolHandlerFor[getSecurityI
 		if svc.Containers != nil {
 			containers, err := svc.Containers.ListContainers(ctx, container.ListContainersOpts{})
 			if err != nil {
-				return nil, nil, fmt.Errorf("failed to list containers: %w", err)
+				return storeErrResult(err, "list containers")
 			}
 			total = len(containers)
 		}
@@ -119,13 +140,20 @@ func listCVEHandler(svc *Services) gomcp.ToolHandlerFor[listCVEInput, any] {
 			return errResult("update store not available")
 		}
 		if input.ContainerID != "" {
-			cves, err := svc.UpdateStore.ListContainerCVEs(ctx, input.ContainerID)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to list container CVEs: %w", err)
+			agentID, externalID, err := containerRef(ctx, svc, input.ContainerID)
+			if errors.Is(err, update.ErrAmbiguousAgent) {
+				return errResult(ambiguousContainer)
 			}
-			eval, err := svc.UpdateStore.GetCVEEvaluation(ctx, input.ContainerID)
 			if err != nil {
-				return nil, nil, fmt.Errorf("failed to get CVE evaluation: %w", err)
+				return storeErrResult(err, "resolve the container")
+			}
+			cves, err := svc.UpdateStore.ListContainerCVEs(ctx, agentID, externalID)
+			if err != nil {
+				return storeErrResult(err, "list container CVEs")
+			}
+			eval, err := svc.UpdateStore.GetCVEEvaluation(ctx, agentID, externalID)
+			if err != nil {
+				return storeErrResult(err, "get CVE evaluation")
 			}
 			return jsonResult(containerCVEList{
 				ContainerID: input.ContainerID,
@@ -135,7 +163,7 @@ func listCVEHandler(svc *Services) gomcp.ToolHandlerFor[listCVEInput, any] {
 		}
 		cves, err := svc.UpdateStore.ListAllActiveCVEs(ctx, update.ListCVEsOpts{Severity: input.Severity})
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list CVEs: %w", err)
+			return storeErrResult(err, "list CVEs")
 		}
 		return jsonResult(cves)
 	}
@@ -170,9 +198,16 @@ func listRiskScoresHandler(svc *Services) gomcp.ToolHandlerFor[listRiskScoresInp
 		}
 
 		if input.ContainerID != "" {
-			u, err := svc.Updates.GetImageUpdateByContainer(ctx, input.ContainerID)
+			agentID, externalID, err := containerRef(ctx, svc, input.ContainerID)
+			if errors.Is(err, update.ErrAmbiguousAgent) {
+				return errResult(ambiguousContainer)
+			}
 			if err != nil {
-				return nil, nil, fmt.Errorf("failed to get container risk: %w", err)
+				return storeErrResult(err, "resolve the container")
+			}
+			u, err := svc.Updates.GetAgentImageUpdate(ctx, agentID, externalID)
+			if err != nil {
+				return storeErrResult(err, "get container risk")
 			}
 			if u == nil {
 				return errResult("not found: no risk score for this container")
@@ -182,7 +217,7 @@ func listRiskScoresHandler(svc *Services) gomcp.ToolHandlerFor[listRiskScoresInp
 
 		updates, err := svc.Updates.ListImageUpdates(ctx, update.ListImageUpdatesOpts{})
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list risk scores: %w", err)
+			return storeErrResult(err, "list risk scores")
 		}
 		rows := make([]riskRow, len(updates))
 		for i, u := range updates {
@@ -190,7 +225,7 @@ func listRiskScoresHandler(svc *Services) gomcp.ToolHandlerFor[listRiskScoresInp
 		}
 		enriched, err := enrichWithAgentLabel(ctx, svc, rows)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to enrich risk scores: %w", err)
+			return storeErrResult(err, "enrich risk scores")
 		}
 		return jsonResult(enriched)
 	}
@@ -208,29 +243,29 @@ func getSecurityPostureHandler(svc *Services) gomcp.ToolHandlerFor[getSecurityPo
 		if input.ContainerID != "" {
 			c, err := svc.Containers.GetContainer(ctx, input.ContainerID)
 			if err != nil {
-				return nil, nil, fmt.Errorf("failed to get container: %w", err)
+				return storeErrResult(err, "get container")
 			}
 			if c == nil {
 				return errResult("not found: container does not exist")
 			}
-			score, err := svc.Scorer.ScoreContainer(ctx, c.ID, c.ExternalID, c.Name)
+			score, err := svc.Scorer.ScoreContainer(ctx, security.ContainerInfo{ID: c.ID, AgentID: c.AgentID, ExternalID: c.ExternalID, Name: c.Name})
 			if err != nil {
-				return nil, nil, fmt.Errorf("failed to score container: %w", err)
+				return storeErrResult(err, "score container")
 			}
 			return jsonResult(score)
 		}
 
 		containers, err := svc.Containers.ListContainers(ctx, container.ListContainersOpts{})
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to list containers: %w", err)
+			return storeErrResult(err, "list containers")
 		}
 		infos := make([]security.ContainerInfo, len(containers))
 		for i, c := range containers {
-			infos[i] = security.ContainerInfo{ID: c.ID, ExternalID: c.ExternalID, Name: c.Name}
+			infos[i] = security.ContainerInfo{ID: c.ID, AgentID: c.AgentID, ExternalID: c.ExternalID, Name: c.Name}
 		}
 		posture, err := svc.Scorer.ScoreInfrastructure(ctx, infos)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to score infrastructure: %w", err)
+			return storeErrResult(err, "score infrastructure")
 		}
 		return jsonResult(posture)
 	}

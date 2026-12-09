@@ -174,15 +174,36 @@ func (s *AlertStoreImpl) ListActiveAlerts(ctx context.Context) ([]*alert.Alert, 
 	return alerts, rows.Err()
 }
 
-func (s *AlertStoreImpl) DeleteInactiveAlertsOlderThan(ctx context.Context, before time.Time) (int64, error) {
-	res, err := s.writer.Exec(ctx,
-		`DELETE FROM alerts WHERE status <> 'active' AND COALESCE(resolved_at, created_at) < ?`,
-		before.Unix(),
-	)
+func (s *AlertStoreImpl) ListSilencedAlertsSince(ctx context.Context, since time.Time) ([]*alert.Alert, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+alertColumns+` FROM alerts WHERE status = 'silenced' AND fired_at >= ? ORDER BY fired_at DESC, id DESC`,
+		since.Unix())
 	if err != nil {
-		return 0, fmt.Errorf("delete old alerts: %w", err)
+		return nil, fmt.Errorf("list silenced alerts: %w", err)
 	}
-	return res.RowsAffected, nil
+	defer func(rows *sql.Rows) {
+		_ = rows.Close()
+	}(rows)
+
+	var alerts []*alert.Alert
+	for rows.Next() {
+		a, err := scanAlertFromRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		alerts = append(alerts, a)
+	}
+	return alerts, rows.Err()
+}
+
+func (s *AlertStoreImpl) DeleteInactiveAlertsOlderThan(ctx context.Context, before time.Time) (int64, error) {
+	deleted, _, err := s.deleteInactiveAlertsOlderThan(ctx, before, batchOpts{})
+	return deleted, err
+}
+
+func (s *AlertStoreImpl) deleteInactiveAlertsOlderThan(ctx context.Context, before time.Time, o batchOpts) (int64, bool, error) {
+	return deleteRowsWhere(ctx, s.writer, o, "alerts",
+		`status <> 'active' AND COALESCE(resolved_at, created_at) < ?`, before.Unix())
 }
 
 // scanAlertFromRow scans a single alert from any type implementing rowScanner.
