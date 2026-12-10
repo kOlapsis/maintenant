@@ -8,7 +8,7 @@
   run_once: true
   no_log: true
 
-- name: Read the quorum and relay settings the cluster holds
+- name: Read the quorum, relay and split settings the cluster holds
   ansible.builtin.command:
     argv: [om, cluster, get, --kw, "{{ item.key }}"]
   register: opensvc_fallback_21_quorum_current
@@ -20,7 +20,7 @@
   run_once: true
   no_log: true
 
-- name: Vote against the arbitrator and send a heartbeat through the relay
+- name: Vote against the arbitrator, send a heartbeat through the relay and set the split action
   ansible.builtin.command:
     argv: "{{ ['om', 'cluster', 'set'] + opensvc_fallback_21_quorum_settings.items() | map('join', '=') | map('regex_replace', '^', '--kw=') | list }}"
   when: >-
@@ -66,19 +66,6 @@
   when:
     - opensvc_fallback_21_quorum_set is changed
     - inventory_hostname != opensvc_fallback_21_former
-
-- name: Read the split action this node holds
-  ansible.builtin.command:
-    argv: [om, node, get, --kw, node.split_action]
-  register: opensvc_fallback_21_split_current
-  changed_when: false
-  failed_when: false
-
-- name: Set the split action of this node
-  ansible.builtin.command:
-    argv: [om, node, set, --kw, "node.split_action={{ opensvc_fallback_21_split_action }}"]
-  when: opensvc_fallback_21_split_current.stdout | trim != opensvc_fallback_21_split_action
-  changed_when: true
 
 - name: Wait for the daemon to hold the arbitrator and to hear each peer through the relay
   ansible.builtin.command:

@@ -32,6 +32,4 @@ opensvc_arbitrator_cluster_settings:
   cluster.quorum: "{{ opensvc_arbitrator_quorum | bool | ternary('true', 'false') }}"
   "arbitrator#0.uri": "{{ opensvc_arbitrator_uri | trim }}"
   "arbitrator#0.weight": "{{ opensvc_arbitrator_weight }}"
-
-opensvc_arbitrator_node_settings:
   node.split_action: "{{ opensvc_arbitrator_split_action }}"

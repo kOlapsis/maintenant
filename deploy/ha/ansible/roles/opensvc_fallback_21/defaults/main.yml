@@ -33,6 +33,7 @@ opensvc_fallback_21_quorum_settings:
   hb#2.type: relay
   hb#2.relay: "{{ opensvc_fallback_21_third_address | trim }}"
   hb#2.secret: "{{ opensvc_fallback_21_third_secret.stdout | default('') | trim }}"
+  node.split_action: "{{ opensvc_fallback_21_split_action }}"
 
 opensvc_fallback_21_wait_retries: 36
 opensvc_fallback_21_wait_delay: 5
