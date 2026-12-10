@@ -229,13 +229,12 @@ virtualisation is needed by the bench only.
 ### The frozen OpenSVC release
 
 The only place a version is chosen is `deploy/ha/ansible/group_vars/all/versions.yml`.
-It pins om3 `v3.0.0-rc62` from OpenSVC's production channel (`opensvc-server
-3.0.0~rc62.0.ge29c763a7+deb12`), PostgreSQL 16.15 from the PGDG repository, and DRBD 9.2.20.
+It pins om3 `v3.0.0`, its first GA, from OpenSVC's production channel (`opensvc-server
+3.0.0+deb12`), PostgreSQL 16.15 from the PGDG repository, and DRBD 9.2.20.
 The `opensvc` role holds the package with an apt pin and refuses to go on if `om --version`
-is not the pinned release, because every measurement is attached to a release. om3 has no
-GA release: the pin is a release candidate. The OpenSVC repository does not keep old
-candidates (it dropped everything older than rc55 on 2026-11-11), so keep a copy of the
-package you run.
+is not the pinned release, because every measurement is attached to a release. The
+OpenSVC repository does not keep every release (it dropped the release candidates older
+than rc55 on 2026-11-11), so keep a copy of the package you run.
 
 ### The control machine
 
@@ -806,12 +805,12 @@ and running. The `opensvc_relay` role does the same on the arbitrator.
 
 Every figure in this guide belongs to the pinned release. A different release has no
 report behind it: the project replays the whole campaign on every change of a version,
-because a release candidate can change the cluster's behaviour (OpenSVC asked to step back
-from rc53 to rc47 on 2026-10-27 after a DRBD regression, and rc62 replaced rc47 on
-2026-11-11). Try a new release on a cluster that is not your production first.
+because a new release can change the cluster's behaviour (while om3 was in release
+candidates, OpenSVC asked to step back from rc53 to rc47 on 2026-10-27 after a DRBD
+regression). Try a new release on a cluster that is not your production first.
 
 The procedure, one machine at a time. It has not been replayed on the bench, which has
-only ever been rebuilt on a new release; and whether two release candidates can share one
+only ever been rebuilt on a new release; and whether two releases can share one
 cluster during the update is not documented by OpenSVC.
 
 1. Read the changelog of the target release in [om3's CHANGELOG](https://github.com/opensvc/om3/blob/main/CHANGELOG.md), and change the two values in `versions.yml`.
@@ -974,7 +973,7 @@ whatever the storage.
 
 The deployment targets om3, the Go rewrite of OpenSVC, and not the 2.1 Python agent. The
 comparison below was established in August 2026 against om3 rc31, 2.1 branch `b2.1` and
-the om3 book, and is completed with what the pinned rc62 showed on the bench.
+the om3 book, and is completed with what the pinned v3.0.0 showed on the bench.
 
 ### Resource types the services use
 
@@ -987,7 +986,7 @@ the om3 book, and is completed with what the pinned rc62 showed on the bench.
 
 Other differences met: `monitor_action` is `none` by default in om3, `stonith#<node>.command`
 replaces `cmd`, the 2.1 JSON-RPC API is removed, and `restart_delay` defaults to 500 ms.
-The bench has played all four resource types on rc62.
+The bench has played all four resource types on v3.0.0.
 
 ### Arbitration
 
@@ -1015,16 +1014,16 @@ guide: om3's `CHANGELOG.md` is the migration guide. The 2.1 documentation is muc
 including its failover scenario tables. There is no OpenSVC example of an application with
 a database on DRBD, none for PostgreSQL active/passive, and none for SQLite. Several points
 here come from reading om3's source and from questions put to OpenSVC. This was not
-re-checked for rc62, apart from the keyword reference for `arbitrator.uri`, which OpenSVC
+re-checked for v3.0.0, apart from the keyword reference for `arbitrator.uri`, which OpenSVC
 has since corrected. The README documents what the deployment relies on.
 
 ### Falling back to 2.1
 
-om3 has no GA release, and its release candidates change quickly. The project falls back
-to 2.1 when any one of these happens:
+om3 reached its first GA, v3.0.0, on 2026-12-09. The project falls back to 2.1 when any
+one of these happens:
 
 1. a blockage on a resource type the services use (`ip`, `disk` type `drbd`, `fs`, `app` type `forking`) that OpenSVC support does not resolve within 10 working days;
-2. a regression on a bench scenario that passed on the previous release, and that two successive release candidates do not fix;
+2. a regression on a bench scenario that passed on the previous release, and that two successive releases do not fix;
 3. a defect of quorum or fencing that can be reproduced on the bench.
 
 The fallback is a complete reinstall of the three machines, not a step back: a cluster

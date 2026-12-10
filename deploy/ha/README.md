@@ -95,7 +95,7 @@ The bench needs no licence key. With `LICENSE_PUBLIC_KEY` and `MAINTENANT_LICENS
 measurement is attached to a release, so a silent upgrade would quietly invalidate the
 evidence. apt is pinned to the exact package version for the same reason.
 
-The bench runs om3 **v3.0.0-rc62 from the prod branch, on Debian 12**, the newest release that branch ships with `opensvc-server` for bookworm. It ran rc47 from 2026-10-27 at OpenSVC's request, until the prod repository dropped every release older than rc55 (2026-11-11). As of 2026-10-26 it still ships only `opensvc-client` for trixie, so Debian 13 cannot host a cluster node. The uat branch is not used: evidence built on a pre-validation channel is worth less than evidence built on the channel OpenSVC promotes.
+The bench runs om3 **v3.0.0, its first GA, from the prod branch, on Debian 12**. It tags the same commit as rc81. Before the GA the bench followed the release candidates: rc47 from 2026-10-27 at OpenSVC's request, then rc62 from 2026-11-11, when the prod repository dropped every release older than rc55. As of 2026-10-26 it still ships only `opensvc-client` for trixie, so Debian 13 cannot host a cluster node. The uat branch is not used: evidence built on a pre-validation channel is worth less than evidence built on the channel OpenSVC promotes.
 
 The campaign ran on rc30 until 2026-10-18. rc53 replaces it because the deployment now relies on two things rc30 does not have: `om <path> create --wait`, which returns once every daemon knows the object, and `om cluster enroll`, which adds a node from inside the cluster. rc53 also changes what the roles wait for: a created object is no longer frozen but flagged *stopped on purpose*, and only a start asked by the user lowers that flag, so the role ends the deployment with `om <path> start --wait`. Every report before 2026-10-26 was taken on rc30.
 
@@ -150,7 +150,7 @@ The witness is an HTTP endpoint on the third machine, port 1216, path `/arbitrat
 
 ### How om3 counts the vote
 
-om3 rc47 asks for the vote with a GET on `arbitrator#0.uri`. `checkURL` (`daemon/nmon/arbitrator.go`, line 148) returns the error of `client.Do` and never looks at the HTTP status: any response is a vote, a 403 or a 500 included. Only a transport error withholds it: connection refused, connection closed before any response (the client sees EOF), a TLS failure, or the check timeout. That timeout is `arbitratorCheckDuration`, a third of the daemon's ready duration of 5 s, about 1.67 s.
+om3 v3.0.0 asks for the vote with a GET on `arbitrator#0.uri`. `checkURL` (`daemon/nmon/arbitrator.go`, line 208) returns the error of `client.Do` and never looks at the HTTP status: any response is a vote, a 403 or a 500 included. Only a transport error withholds it: connection refused, connection closed before any response (the client sees EOF), a TLS failure, or the check timeout. That timeout is `arbitratorCheckDuration`, a third of the daemon's ready duration of 5 s, about 1.67 s.
 
 A node fetches the vote live when it forgets a peer, in `onForgetPeer` (`daemon/nmon/main_cmd.go`, line 362, votes read at line 404). That happens `hb.timeout` (15 s by default) after the last heartbeat it received on any stream, heartbeats being sent every `hb.interval` (5 s by default), so between 10 and 15 s after the link is cut. Both nodes ask, each on its own timer. Each counts its live peers, itself included, plus the arbitrator votes, out of the cluster nodes plus the arbitrators. With two nodes and one arbitrator, a node alone needs the vote to reach 2 of 3; without it, it runs `node.split_action`, `reboot` here. The same check also runs every 60 s, for status display only.
 
@@ -166,7 +166,7 @@ With the relay up, an inter-site partition never reaches the vote: the selective
 
 The `opensvc_arbitrator` role runs a small Python 3 HTTP server (standard library only, `files/arbitrator.py`) as the systemd unit `opensvc-arbitrator`, in place of the nginx site the role used to install. For each GET on the vote path it identifies the requester by its source address, mapped to its inventory name from the `ansible_host` of each node of `opensvc_cluster`, then applies the rule of the deployment mode. The role writes that rule into `/etc/opensvc-arbitrator.json` as `backend`, from `ha_mode`: the DRBD rule in `sqlite/drbd`, the PostgreSQL rule in `postgres/streaming`, and none in the other modes, where every vote is granted.
 
-Refusing means closing the connection without writing any response, so that om3 gets EOF and counts no vote; a 403 would count as one in rc47. Every case a rule does not decide is granted with a 200, an unknown source address included: a rule only refuses when it can show that the requester is the side without the data while the side with the data is alive. Each request leaves one line in the journal: source address, node, decision, reason.
+Refusing means closing the connection without writing any response, so that om3 gets EOF and counts no vote; a 403 would count as one in v3.0.0. Every case a rule does not decide is granted with a 200, an unknown source address included: a rule only refuses when it can show that the requester is the side without the data while the side with the data is alive. Each request leaves one line in the journal: source address, node, decision, reason.
 
 #### DRBD, in `sqlite/drbd`
 
