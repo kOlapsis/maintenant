@@ -51,6 +51,8 @@ vultr-cli instance create \
 The dashboard is published on `127.0.0.1:8080` only. Reach it through an SSH tunnel, or front it
 with a reverse proxy that authenticates.
 
+Once SSH is available, run `sudo cloud-init status --wait` before opening the dashboard. [SSH readiness measurements](https://nocthost.com/deploy-time) cover when the VM accepts SSH connections. Cloud-init can still be installing packages at that point.
+
 Everything a single server does not cover — firewall rules, block volumes for the database, agent
 enrolment over a private network, load balancer checks and managed Kubernetes — is per-provider:
 
