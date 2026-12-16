@@ -8,11 +8,11 @@
     "source": "github"
   },
   "websiteUrl": "https://docs.maintenant.dev/features/mcp/",
-  "version": "1.13.1",
+  "version": "1.14.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/kolapsis/maintenant:1.13.1",
+      "identifier": "ghcr.io/kolapsis/maintenant:1.14.0",
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"

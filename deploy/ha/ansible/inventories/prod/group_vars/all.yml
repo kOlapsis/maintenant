@@ -41,6 +41,6 @@ ha_drbd_backing_device: ""
 ha_alert_webhook: ""
 
 # The binary of the latest official release, verified against its signed
-# SHA256SUMS. Pin a tag (v1.11.0) to stay on it or to go back to it.
+# SHA256SUMS. Pin a tag (v1.14.0) to stay on it or to go back to it.
 maintenant_binary_source: release
 maintenant_release_tag: latest
