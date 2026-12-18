@@ -551,6 +551,7 @@ func (a *App) wireSecurityEvents() {
 			Details: map[string]any{
 				"insight_count":    fmt.Sprintf("%d", len(insights)),
 				"highest_severity": hs,
+				"issues":           security.InsightTitles(insights),
 			},
 			Timestamp: time.Now(),
 		})

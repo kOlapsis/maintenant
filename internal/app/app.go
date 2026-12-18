@@ -647,6 +647,7 @@ func (a *App) wireNotifier(channelStore *store.ChannelStoreImpl, smtpCfg extpoin
 		channels := a.ext.Channels(extpoint.ChannelDeps{
 			HTTPClient: a.notifier.HTTPClient(),
 			SMTP:       smtpCfg,
+			BaseURL:    a.cfg.BaseURL,
 			Logger:     a.logger,
 		})
 		for chType, sender := range channels {

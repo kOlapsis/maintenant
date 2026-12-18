@@ -17,7 +17,7 @@ func NewChannels(d extpoint.ChannelDeps) map[string]alert.ChannelSender {
 		d.Logger.Info("SMTP sender configured", "host", d.SMTP.Host)
 	}
 	return map[string]alert.ChannelSender{
-		"email":    &emailSender{smtp: smtp},
+		"email":    &emailSender{smtp: smtp, baseURL: d.BaseURL},
 		"telegram": NewTelegramSender(d.HTTPClient, TelegramAPIBase),
 		"slack":    alert.NewWebhookSender(d.HTTPClient, formatSlackPayload, d.Logger),
 		"teams":    alert.NewWebhookSender(d.HTTPClient, formatTeamsPayload, d.Logger),

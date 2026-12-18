@@ -238,7 +238,11 @@ func FormatAlertMessage(insights []Insight) string {
 	if len(insights) == 0 {
 		return ""
 	}
+	return fmt.Sprintf("%d security issue(s) detected: %s", len(insights), strings.Join(InsightTitles(insights), ", "))
+}
 
+// InsightTitles returns one short title per insight, with its port or database when known.
+func InsightTitles(insights []Insight) []string {
 	titles := make([]string, 0, len(insights))
 	for _, i := range insights {
 		detail := i.Title
@@ -255,5 +259,5 @@ func FormatAlertMessage(insights []Insight) string {
 		titles = append(titles, detail)
 	}
 
-	return fmt.Sprintf("%d security issue(s) detected: %s", len(insights), strings.Join(titles, ", "))
+	return titles
 }

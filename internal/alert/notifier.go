@@ -687,8 +687,8 @@ func (n *Notifier) SendTestWebhook(ctx context.Context, ch *NotificationChannel)
 
 func (n *Notifier) formatWebhookPayload(eventType string, a *Alert) ([]byte, error) {
 	m := alertToMap(a)
-	if n.baseURL != "" && a.ID != "" {
-		m["url"] = n.baseURL + "/alerts/history?alert=" + url.QueryEscape(a.ID)
+	if u := AlertURL(n.baseURL, a.ID); u != "" {
+		m["url"] = u
 	}
 	payload := WebhookPayload{
 		Event:     eventType,
@@ -696,6 +696,15 @@ func (n *Notifier) formatWebhookPayload(eventType string, a *Alert) ([]byte, err
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	}
 	return json.Marshal(payload)
+}
+
+// AlertURL returns the UI link to an alert, or "" when baseURL names no host a recipient could open.
+func AlertURL(baseURL, alertID string) string {
+	base := usableBaseURL(baseURL)
+	if base == "" || alertID == "" {
+		return ""
+	}
+	return base + "/alerts/history?alert=" + url.QueryEscape(alertID)
 }
 
 // usableBaseURL returns baseURL without its trailing slash, or "" when it names no host a recipient could open.

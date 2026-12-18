@@ -68,6 +68,7 @@ type PostureDeps struct {
 type ChannelDeps struct {
 	HTTPClient *http.Client
 	SMTP       SMTPConfig
+	BaseURL    string
 	Logger     *slog.Logger
 }
 
