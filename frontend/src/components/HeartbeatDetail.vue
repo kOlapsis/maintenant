@@ -52,16 +52,23 @@ const confirm = useConfirm()
 
 onMounted(async () => {
   try {
-    const [detailRes, execRes] = await Promise.all([
-      getHeartbeat(props.heartbeatId),
-      listExecutions(props.heartbeatId, { limit: EXECUTION_PAGE }),
-    ])
+    const [detailRes, execs] = await Promise.all([getHeartbeat(props.heartbeatId), loadExecutions()])
     detail.value = detailRes
-    executions.value = execRes.executions || []
+    executions.value = execs
   } finally {
     loading.value = false
   }
 })
+
+async function loadExecutions(): Promise<HeartbeatExecution[]> {
+  const since = new Date(Date.now() - TIMELINE_HOURS * 3_600_000).toISOString()
+  const loaded: HeartbeatExecution[] = []
+  for (;;) {
+    const page = await listExecutions(props.heartbeatId, { limit: EXECUTION_PAGE, offset: loaded.length, since })
+    loaded.push(...(page.executions || []))
+    if (!page.executions?.length || loaded.length >= page.total) return loaded
+  }
+}
 
 async function handleRotate() {
   const ok = await confirm({
@@ -115,26 +122,13 @@ function formatDuration(ms: number | undefined): string {
 
 const execTime = (exec: HeartbeatExecution) => exec.completed_at ?? exec.started_at
 
-const recentExecutions = computed(() => {
-  const since = Date.now() - TIMELINE_HOURS * 3_600_000
-  return executions.value.filter(e => new Date(execTime(e) ?? 0).getTime() >= since || e.outcome === 'in_progress')
-})
-
-// shortcut: a full page may not reach back 48h (interval under ~6 min), the timeline then spans what was loaded; add a since filter to the API to lift it
-const timelineHours = computed(() => {
-  const oldest = executions.value[executions.value.length - 1]
-  if (executions.value.length < EXECUTION_PAGE || !oldest) return TIMELINE_HOURS
-  const hours = Math.ceil((Date.now() - new Date(execTime(oldest) ?? 0).getTime()) / 3_600_000)
-  return Math.max(1, Math.min(TIMELINE_HOURS, hours))
-})
-
-const history = computed(() => groupExecutions(recentExecutions.value))
+const history = computed(() => groupExecutions(executions.value))
 
 const columns = computed(() => ({
-  started: recentExecutions.value.some(e => e.started_at),
-  duration: recentExecutions.value.some(e => e.duration_ms != null),
-  exit: recentExecutions.value.some(e => e.exit_code != null),
-  payload: recentExecutions.value.some(e => e.payload),
+  started: executions.value.some(e => e.started_at),
+  duration: executions.value.some(e => e.duration_ms != null),
+  exit: executions.value.some(e => e.exit_code != null),
+  payload: executions.value.some(e => e.payload),
 }))
 
 const columnCount = computed(() => 2 + Object.values(columns.value).filter(Boolean).length)
@@ -151,12 +145,12 @@ function outcomeStyle(outcome: string) {
 
 function buildGanttEntries(): HeartbeatTimelineEntry[] {
   // Build timeline entries from executions if available
-  if (!detail.value || recentExecutions.value.length === 0) return []
+  if (!detail.value || executions.value.length === 0) return []
 
   const hb = detail.value.heartbeat
   const grace = hb.grace_seconds || 0
 
-  return recentExecutions.value.map(exec => {
+  return executions.value.map(exec => {
     const expectedAt = exec.started_at ?? ''
     const graceDeadline = new Date(new Date(expectedAt || 0).getTime() + grace * 1000).toISOString()
     const receivedAt = exec.completed_at || exec.started_at || null
@@ -271,7 +265,7 @@ const outcomeColors: Record<string, { background: string; color: string }> = {
 
       <!-- Gantt Timeline -->
       <div class="mb-6">
-        <HeartbeatGantt :entries="buildGanttEntries()" :hours="timelineHours" />
+        <HeartbeatGantt :entries="buildGanttEntries()" :hours="TIMELINE_HOURS" />
       </div>
 
       <!-- Snippets -->
@@ -283,7 +277,7 @@ const outcomeColors: Record<string, { background: string; color: string }> = {
 
       <!-- Execution history -->
       <div>
-        <h3 class="mb-3 text-sm font-semibold" style="color: var(--mnt-text-primary)">Execution History ({{ timelineHours }}h)</h3>
+        <h3 class="mb-3 text-sm font-semibold" style="color: var(--mnt-text-primary)">Execution History ({{ TIMELINE_HOURS }}h)</h3>
         <div v-if="history.length === 0" class="py-4 text-center text-sm" style="color: var(--mnt-text-muted)">
           No executions in this period
         </div>
