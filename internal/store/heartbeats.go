@@ -414,12 +414,17 @@ func (s *HeartbeatStore) GetCurrentExecution(ctx context.Context, heartbeatID st
 }
 
 func (s *HeartbeatStore) ListExecutions(ctx context.Context, heartbeatID string, opts heartbeat.ListExecutionsOpts) ([]*heartbeat.HeartbeatExecution, int, error) {
+	var since int64
+	if opts.Since != nil {
+		since = opts.Since.Unix()
+	}
+	const where = ` FROM heartbeat_executions WHERE heartbeat_id=? AND COALESCE(completed_at, started_at, 0)>=?`
 	return listPage(ctx, s.db, pageQuery{
 		what:     "executions",
-		countSQL: `SELECT COUNT(*) FROM heartbeat_executions WHERE heartbeat_id=?`,
-		selectSQL: `SELECT id, heartbeat_id, started_at, completed_at, duration_ms, exit_code, outcome, payload
-		FROM heartbeat_executions WHERE heartbeat_id=? ORDER BY id DESC`,
-		args:         []any{heartbeatID},
+		countSQL: `SELECT COUNT(*)` + where,
+		selectSQL: `SELECT id, heartbeat_id, started_at, completed_at, duration_ms, exit_code, outcome, payload` +
+			where + ` ORDER BY id DESC`,
+		args:         []any{heartbeatID, since},
 		limit:        opts.Limit,
 		offset:       opts.Offset,
 		defaultLimit: 20,

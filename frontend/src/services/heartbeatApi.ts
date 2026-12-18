@@ -124,10 +124,11 @@ export function rotatePingToken(id: string): Promise<Heartbeat> {
   return fetchJSON<Heartbeat>(`${API_BASE}/heartbeats/${id}/rotate-token`, { method: 'POST' })
 }
 
-export function listExecutions(id: string, params?: { limit?: number; offset?: number }): Promise<ExecutionsResponse> {
+export function listExecutions(id: string, params?: { limit?: number; offset?: number; since?: string }): Promise<ExecutionsResponse> {
   const url = new URL(`${API_BASE}/heartbeats/${id}/executions`, window.location.origin)
   if (params?.limit) url.searchParams.set('limit', String(params.limit))
   if (params?.offset) url.searchParams.set('offset', String(params.offset))
+  if (params?.since) url.searchParams.set('since', params.since)
   return fetchJSON<ExecutionsResponse>(url.toString())
 }
 

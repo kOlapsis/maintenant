@@ -125,7 +125,7 @@ function runtimeLabel(rt: string): string {
 </script>
 
 <template>
-  <SlideOverPanel :open="open" title="Agent details" width="max-w-lg" @update:open="$emit('update:open', $event)">
+  <SlideOverPanel :open="open" title="Agent details" @update:open="$emit('update:open', $event)">
     <div v-if="agent" class="px-5 py-4 space-y-6 overflow-y-auto">
 
       <!-- Identity -->

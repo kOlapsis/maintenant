@@ -125,6 +125,7 @@ type ListPingsOpts struct {
 type ListExecutionsOpts struct {
 	Limit  int
 	Offset int
+	Since  *time.Time
 }
 
 // CreateHeartbeatInput contains the fields needed to create a heartbeat.

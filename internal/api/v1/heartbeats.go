@@ -237,6 +237,14 @@ func (h *HeartbeatHandler) HandleListExecutions(w http.ResponseWriter, r *http.R
 	if v := r.URL.Query().Get("offset"); v != "" {
 		opts.Offset, _ = strconv.Atoi(v)
 	}
+	if v := r.URL.Query().Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "INVALID_PARAM", "invalid 'since' timestamp")
+			return
+		}
+		opts.Since = &t
+	}
 
 	executions, total, err := h.svc.ListExecutions(r.Context(), id, opts)
 	if err != nil {
