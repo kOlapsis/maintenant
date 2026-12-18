@@ -205,7 +205,7 @@ func TestSendNow_Email(t *testing.T) {
 	err := n.SendNow(context.Background(), firedAlert(), &alert.NotificationChannel{Type: "email", URL: "ops@example.com"})
 	require.NoError(t, err)
 	assert.Contains(t, data.String(), "Subject: [maintenant] ALERT: Connection refused after 3 attempts")
-	assert.Contains(t, data.String(), "Entity: api.example.com (endpoint)")
+	assert.Contains(t, data.String(), "Alert: api.example.com (endpoint)")
 }
 
 func TestEmail_WithoutSMTP(t *testing.T) {
@@ -227,7 +227,7 @@ func TestEmailFormat(t *testing.T) {
 	assert.Equal(t, "[maintenant] RESOLVED: Connection refused after 3 attempts", formatEmailSubject("maintenant", "alert.resolved", a.Message))
 	assert.Equal(t, "[maintenant] TEST: Connection refused after 3 attempts", formatEmailSubject("maintenant", "test", a.Message))
 
-	body := formatEmailBody("alert.fired", a)
+	body := newEmailView("alert.fired", a, "").text()
 	assert.Contains(t, body, "Update command:\n  docker pull x")
 	assert.Contains(t, body, "Rollback command:\n  docker pull y")
 }

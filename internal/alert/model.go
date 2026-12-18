@@ -155,6 +155,7 @@ type Alert struct {
 	AcknowledgedBy string     `json:"acknowledged_by,omitempty"`
 	EscalatedAt    *time.Time `json:"escalated_at,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
+	Notice         string     `json:"-"` // what an escalation prepended to Message
 }
 
 // NotificationChannel represents a configured delivery target.

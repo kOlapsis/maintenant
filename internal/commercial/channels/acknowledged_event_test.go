@@ -42,5 +42,5 @@ func TestAcknowledgedEventIsNeverWordedAsARecovery(t *testing.T) {
 	assert.NotContains(t, msg, "Resolved")
 
 	assert.Equal(t, "[maintenant] ACKNOWLEDGED: "+a.Message, formatEmailSubject("maintenant", event.AlertAcknowledged, a.Message))
-	assert.Contains(t, formatEmailBody(event.AlertAcknowledged, a), "Event: alert.acknowledged")
+	assert.Contains(t, newEmailView(event.AlertAcknowledged, a, "").text(), "Acknowledged: ")
 }

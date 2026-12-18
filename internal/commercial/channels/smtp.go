@@ -9,8 +9,11 @@ import (
 	"crypto/tls"
 	"fmt"
 	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -45,6 +48,11 @@ func NewSMTPSender(cfg SMTPConfig) *SMTPSender {
 
 // Send delivers a plain-text email via SMTP, giving up when ctx ends or after smtpTimeout.
 func (s *SMTPSender) Send(ctx context.Context, to, subject, textBody string) error {
+	return s.SendHTML(ctx, to, subject, textBody, "")
+}
+
+// SendHTML sends textBody alone, or as the fallback of htmlBody when there is one.
+func (s *SMTPSender) SendHTML(ctx context.Context, to, subject, textBody, htmlBody string) error {
 	ctx, cancel := context.WithTimeout(ctx, smtpTimeout)
 	defer cancel()
 	addr := net.JoinHostPort(s.cfg.Host, s.cfg.Port)
@@ -110,6 +118,9 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, textBody string) err
 	}
 
 	msg := buildMIME(s.cfg.From, to, subject, textBody)
+	if htmlBody != "" {
+		msg = buildAlternativeMIME(s.cfg.From, to, subject, textBody, htmlBody)
+	}
 	if _, err := w.Write([]byte(msg)); err != nil {
 		return fmt.Errorf("smtp write: %w", err)
 	}
@@ -131,14 +142,36 @@ func localHost(host string) bool {
 
 func buildMIME(from, to, subject, body string) string {
 	var b strings.Builder
-	b.WriteString("From: " + sanitizeHeader(from) + "\r\n")
-	b.WriteString("To: " + sanitizeHeader(to) + "\r\n")
-	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", sanitizeHeader(subject)) + "\r\n")
-	b.WriteString("MIME-Version: 1.0\r\n")
+	writeMIMEHeaders(&b, from, to, subject)
 	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
 	b.WriteString("\r\n")
 	b.WriteString(body)
 	return b.String()
+}
+
+func buildAlternativeMIME(from, to, subject, text, html string) string {
+	var b strings.Builder
+	writeMIMEHeaders(&b, from, to, subject)
+	w := multipart.NewWriter(&b)
+	b.WriteString("Content-Type: multipart/alternative; boundary=" + w.Boundary() + "\r\n\r\n")
+	for _, part := range []struct{ contentType, body string }{{"text/plain", text}, {"text/html", html}} {
+		pw, _ := w.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {part.contentType + "; charset=utf-8"},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		qp := quotedprintable.NewWriter(pw)
+		_, _ = qp.Write([]byte(part.body))
+		_ = qp.Close()
+	}
+	_ = w.Close()
+	return b.String()
+}
+
+func writeMIMEHeaders(b *strings.Builder, from, to, subject string) {
+	b.WriteString("From: " + sanitizeHeader(from) + "\r\n")
+	b.WriteString("To: " + sanitizeHeader(to) + "\r\n")
+	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", sanitizeHeader(subject)) + "\r\n")
+	b.WriteString("MIME-Version: 1.0\r\n")
 }
 
 // sanitizeHeader strips CR and LF from email header values to prevent injection.

@@ -761,10 +761,11 @@ func formatAckAlert(a *alert.Alert, ack alert.Acknowledgment) *alert.Alert {
 	cp := *a
 	at := ack.At.UTC().Format(time.RFC3339)
 	if ack.By == "" {
-		cp.Message = fmt.Sprintf("Acknowledged at %s: %s", at, a.Message)
+		cp.Notice = "Acknowledged at " + at
 	} else {
-		cp.Message = fmt.Sprintf("Acknowledged by %s at %s: %s", ack.By, at, a.Message)
+		cp.Notice = fmt.Sprintf("Acknowledged by %s at %s", ack.By, at)
 	}
+	cp.Message = cp.Notice + ": " + a.Message
 	return &cp
 }
 
@@ -778,10 +779,8 @@ func formatExhaustedAlert(a *alert.Alert, totalLevels int) *alert.Alert {
 	if totalLevels == 1 {
 		levels = "level"
 	}
-	cp.Message = fmt.Sprintf(
-		"Escalation exhausted after %d %s without acknowledgment, human action required: %s",
-		totalLevels, levels, a.Message,
-	)
+	cp.Notice = fmt.Sprintf("Escalation exhausted after %d %s without acknowledgment, human action required", totalLevels, levels)
+	cp.Message = cp.Notice + ": " + a.Message
 	return &cp
 }
 
