@@ -4,17 +4,15 @@
 -->
 
 <script setup lang="ts">
-import { ref, watch, computed, onUnmounted } from 'vue'
+import { ref, watch, onUnmounted } from 'vue'
 import { useFocusTrap } from '@/composables/useFocusTrap'
 import { X } from 'lucide-vue-next'
 
 const props = withDefaults(defineProps<{
   open: boolean
   title?: string
-  width?: string
 }>(), {
   title: '',
-  width: 'max-w-lg',
 })
 
 const emit = defineEmits<{
@@ -51,15 +49,6 @@ function handleOverlayClick() {
   close()
 }
 
-const widthMap: Record<string, string> = {
-  'max-w-sm': '24rem',
-  'max-w-md': '28rem',
-  'max-w-lg': '32rem',
-  'max-w-xl': '36rem',
-  'max-w-2xl': '42rem',
-}
-
-const panelWidth = computed(() => widthMap[props.width] || '32rem')
 </script>
 
 <template>
@@ -79,8 +68,7 @@ const panelWidth = computed(() => widthMap[props.width] || '32rem')
         <!-- Panel -->
         <div
           ref="panelRef"
-          class="fixed inset-y-0 right-0 flex flex-col bg-mnt-surface shadow-2xl z-[9999]"
-          :style="{ width: '100%', maxWidth: panelWidth }"
+          class="fixed inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-mnt-surface shadow-2xl z-[9999]"
         >
           <!-- Header -->
           <div class="flex items-center justify-between px-5 py-4 border-b border-mnt-default">
@@ -115,12 +103,6 @@ const panelWidth = computed(() => widthMap[props.width] || '32rem')
 </template>
 
 <style scoped>
-@media (max-width: 639px) {
-  div[ref="panelRef"] {
-    max-width: 100% !important;
-  }
-}
-
 .slide-enter-active,
 .slide-leave-active {
   transition: all 0.3s ease-out;

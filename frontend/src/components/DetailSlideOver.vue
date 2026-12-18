@@ -58,11 +58,6 @@ const panelTitle = computed(() => {
   return resolveTitle(type, id)
 })
 
-const panelWidth = computed(() => {
-  const type = detail.entityType.value
-  return type === 'container' || type === 'endpoint' ? 'max-w-2xl' : 'max-w-lg'
-})
-
 // Update alerts carry the container UUID as entity id; UpdateDetailPanel is keyed
 // by the runtime ExternalID, so resolve it from the containers store.
 const updateContainer = computed(() => {
@@ -120,7 +115,7 @@ function handleEndpointDeleted() {
 </script>
 
 <template>
-  <SlideOverPanel v-model:open="panelOpen" :title="panelTitle" :width="panelWidth">
+  <SlideOverPanel v-model:open="panelOpen" :title="panelTitle">
     <template #header>
       <span></span>
     </template>
