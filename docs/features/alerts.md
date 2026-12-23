@@ -115,7 +115,7 @@ A channel is a destination. maintenant delivers alerts to Discord, Telegram, ema
 |------|---------|-------------|---------|
 | `webhook` (default) | Community | HTTPS URL | maintenant JSON |
 | `discord` | Community | Discord webhook URL | Embed with a severity-colored border |
-| `email` | Personal | Recipient address | Plain-text mail |
+| `email` | Personal | Recipient address | HTML mail with a plain-text version |
 | `telegram` | Personal | Chat id | HTML message |
 | `slack` | Pro | Slack incoming webhook URL | Block Kit |
 | `teams` | Pro | Teams webhook URL | MessageCard |
@@ -266,7 +266,7 @@ Email goes through your own SMTP server, set with environment variables. The cha
 
 On a port other than 465, maintenant upgrades the connection with STARTTLS and gives up the delivery if the upgrade fails. A server that does not announce STARTTLS gets nothing: the send fails with `smtp: <host> does not offer STARTTLS; set MAINTENANT_SMTP_ALLOW_PLAINTEXT=true to send in clear`. With `MAINTENANT_SMTP_ALLOW_PLAINTEXT=true` such a server receives the mail in clear, and with credentials set the send still fails unless the server is `localhost`, because the credentials would travel in clear. Server certificates are checked against the system roots plus `MAINTENANT_CA_CERT`. Without `MAINTENANT_CA_CERT`, the certificate of a local server is not checked, so that a relay with a self-signed certificate works: `localhost`, a host name without a dot such as `smtp-relay`, or a loopback or private address. With `MAINTENANT_CA_CERT` set, a local server is checked like any other: its certificate must be signed by a CA of the bundle or by a system root, and must be valid for the configured host. A send gives up after 30 seconds.
 
-The subject reads `[maintenant] ALERT: <message>` or `[maintenant] RESOLVED: <message>`, the acknowledgment notice of an escalation `[maintenant] ACKNOWLEDGED: <message>`, and the test email reads `[maintenant] TEST: Test notification`. The body is plain text.
+The subject reads `[maintenant] ALERT: <message>` or `[maintenant] RESOLVED: <message>`, the acknowledgment notice of an escalation `[maintenant] ACKNOWLEDGED: <message>`, and the test email reads `[maintenant] TEST: Test notification`. When an escalation ends without acknowledgment, the subject ends with ` (unacknowledged)`. The body is HTML with a plain-text version. It shows the state, the severity, the entity, the escalation notice and the message, lists one security issue per line, and links to the alert when `MAINTENANT_BASE_URL` is set to an address the recipient can open.
 
 To tell several instances apart, set a subject label on the channel (the **Subject label** field, or `config` `{"subject_label": "prod-paris"}` through the API and MCP). It replaces `maintenant` between the brackets: `[prod-paris] ALERT: <message>`. Surrounding spaces are dropped, and an empty label brings back `maintenant`. A label holds at most 64 characters and no line break or other control character; anything else is refused with `400 VALIDATION_ERROR`. The same SMTP server sends the status page mails.
 
