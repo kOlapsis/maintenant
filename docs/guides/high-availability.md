@@ -291,7 +291,7 @@ ansible-playbook -i inventories/prod/hosts.yml site-prod.yml -e ha_mode=sqlite/d
 `sqlite/drbd`. The playbook installs the latest release of maintenant: it reads the release
 from GitHub, verifies the cosign signature of its `SHA256SUMS`, downloads the binary for the
 architecture of the nodes (`amd64` or `arm64`, the same on both) and checks its sha256 against
-that file. To stay on a release, set `maintenant_release_tag` (for example `v1.14.0`) in
+that file. To stay on a release, set `maintenant_release_tag` (for example `v1.15.0`) in
 `inventories/prod/group_vars/all.yml`. The playbook then plays, in this order: the arbitrator endpoint and the relay;
 om3 and the cluster (enrollment of the second node with `om cluster enroll`), quorum, the
 fencing callout and the cluster alerts; DRBD on the nodes and the arbitrator
@@ -926,7 +926,7 @@ is also the smaller change: only the product process is replaced.
 OpenSVC restarts `app#0` twice, then moves the service to the other node, which has the same
 binary and fails the same way. The playbook stops with "maintenant failed to start" and the last
 lines the product wrote. Set `maintenant_release_tag` to the previous release in
-`inventories/prod/group_vars/all.yml` (or pass `-e maintenant_release_tag=v1.14.0`) and run the
+`inventories/prod/group_vars/all.yml` (or pass `-e maintenant_release_tag=v1.15.0`) and run the
 playbook again: it installs that binary and restarts the product on it. If the failed
 version had already migrated the schema, the previous binary refuses it: restore the backup taken
 in step 2.
