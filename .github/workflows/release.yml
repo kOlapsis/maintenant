@@ -228,7 +228,7 @@ jobs:
         run: sha256sum maintenant-* install.sh > SHA256SUMS
 
       - name: SLSA build provenance attestation (binaries)
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release-assets/maintenant-*
 
@@ -441,7 +441,7 @@ jobs:
 
       - name: SLSA build provenance attestation (native)
         id: attest
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ needs.build.outputs.image }}
           subject-digest: ${{ needs.build.outputs.digest }}
@@ -571,7 +571,7 @@ jobs:
           fi
 
       - name: SLSA build provenance attestation (Docker Hub)
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.DOCKERHUB_SUBJECT }}
           subject-digest: ${{ needs.build.outputs.digest }}
