@@ -468,7 +468,8 @@ DELETE /api/v1/silence/{id}
 | `duration_seconds` | Required, greater than 0. The rule starts when it is created and ends after this many seconds. |
 | `source` | Optional. Only alerts of this source. |
 | `entity_type` | Optional. Only alerts about this type of entity. |
-| `entity_id` | Optional. Only alerts about this entity. |
+| `entity_id` | Optional. Only alerts about this entity. Volatile for containers: a `docker compose up --force-recreate` gives the container a new id, so a rule carrying `entity_id` stops matching. |
+| `entity_key` | Optional. Stable natural key of the entity, exposed on each alert as `entity_key` (for containers: `compose:<project>/<service>`, `swarm:<service>.<slot>`, `k8s-workload:<namespace>/<kind>/<name>`, or `docker:<name>`). Unlike `entity_id`, it survives a recreation of the container, so a rule keyed on it keeps silencing the same app. When both are set, both must match — prefer `entity_key` alone for containers. |
 | `reason` | Optional free text. |
 
 An alert is silenced when it matches every field the rule sets, and a rule that sets none silences everything. The list answers `{"rules": […]}` with, for each rule, `starts_at`, `duration_seconds`, `expires_at` and `is_active`. Cancelling a rule keeps it in the full list, inactive. A rule is deleted 90 days after it expired or was cancelled.

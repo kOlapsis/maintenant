@@ -384,7 +384,7 @@ func keyOf(a *Alert) activeAlertKey {
 }
 
 func eventOf(a *Alert) Event {
-	return Event{Source: a.Source, AlertType: a.AlertType, EntityType: a.EntityType, EntityID: a.EntityID}
+	return Event{Source: a.Source, AlertType: a.AlertType, EntityType: a.EntityType, EntityID: a.EntityID, EntityKey: a.EntityKey}
 }
 
 func (e *Engine) processEvent(ctx context.Context, evt Event) {
@@ -482,6 +482,7 @@ func (e *Engine) process(ctx context.Context, evt Event) {
 		EntityType: evt.EntityType,
 		EntityID:   evt.EntityID,
 		EntityName: evt.EntityName,
+		EntityKey:  evt.EntityKey,
 		AgentID:    uid.Agent(evt.AgentID),
 		Details:    detailsJSON,
 		FiredAt:    evt.Timestamp,
@@ -706,6 +707,7 @@ func (e *Engine) processRecovery(ctx context.Context, evt Event) {
 		EntityType: evt.EntityType,
 		EntityID:   evt.EntityID,
 		EntityName: evt.EntityName,
+		EntityKey:  evt.EntityKey,
 		AgentID:    activeAlert.AgentID,
 		Details:    detailsJSON,
 		FiredAt:    evt.Timestamp,
@@ -818,6 +820,13 @@ func matchesSilenceRule(rule *SilenceRule, evt Event) bool {
 
 	// Entity ID filter
 	if rule.EntityID != nil && *rule.EntityID != evt.EntityID {
+		return false
+	}
+
+	// Stable entity key filter: matches the natural key (compose project/service,
+	// swarm service, k8s workload, container name) instead of the volatile id,
+	// so the rule survives a recreation of the runtime object.
+	if rule.EntityKey != "" && rule.EntityKey != evt.EntityKey {
 		return false
 	}
 
@@ -1138,9 +1147,12 @@ func alertToMap(a *Alert) map[string]interface{} {
 		"entity_id":   a.EntityID,
 		"entity_name": a.EntityName,
 		"agent_id":    a.AgentID,
-		"fired_at":    a.FiredAt.UTC().Format(time.RFC3339),
-		"created_at":  a.CreatedAt.UTC().Format(time.RFC3339),
 	}
+	if a.EntityKey != "" {
+		m["entity_key"] = a.EntityKey
+	}
+	m["fired_at"] = a.FiredAt.UTC().Format(time.RFC3339)
+	m["created_at"] = a.CreatedAt.UTC().Format(time.RFC3339)
 
 	if a.Details != "" && a.Details != "{}" {
 		var details map[string]interface{}

@@ -23,6 +23,7 @@ const error = ref('')
 const form = ref({
   entity_type: '',
   entity_id: undefined as string | undefined,
+  entity_key: '',
   source: '',
   reason: '',
   duration_seconds: 1800,
@@ -51,7 +52,7 @@ const sourceOptions = [
 ]
 
 function resetForm() {
-  form.value = { entity_type: '', entity_id: undefined, source: '', reason: '', duration_seconds: 1800 }
+  form.value = { entity_type: '', entity_id: undefined, entity_key: '', source: '', reason: '', duration_seconds: 1800 }
   showForm.value = false
 }
 
@@ -62,7 +63,11 @@ async function submitForm() {
   try {
     const data: CreateSilenceRuleInput = { duration_seconds: form.value.duration_seconds }
     if (form.value.entity_type) data.entity_type = form.value.entity_type
-    if (form.value.entity_id) data.entity_id = form.value.entity_id
+    // entity_key (stable across container recreations) wins over entity_id:
+    // a rule matches only when every filter it carries matches, so sending
+    // both would break matching once the container id changes.
+    if (form.value.entity_key) data.entity_key = form.value.entity_key
+    else if (form.value.entity_id) data.entity_id = form.value.entity_id
     if (form.value.source) data.source = form.value.source
     if (form.value.reason) data.reason = form.value.reason
     await createSilenceRule(data)
@@ -136,6 +141,11 @@ function formatDuration(seconds: number): string {
             <TextInput :id="id" v-model="form.entity_id" placeholder="Specific entity ID" :aria-describedby="describedBy" :invalid="invalid" />
           </template>
         </FormField>
+        <FormField label="Entity key (optional, stable across recreations)" hint="e.g. compose:myproject/traefik — takes precedence over entity ID">
+          <template #default="{ id, describedBy, invalid }">
+            <TextInput :id="id" v-model="form.entity_key" placeholder="e.g. compose:myproject/traefik" :aria-describedby="describedBy" :invalid="invalid" />
+          </template>
+        </FormField>
         <div>
           <label class="block text-xs font-medium" style="color: var(--mnt-text-secondary)">Duration</label>
           <div class="mt-1">
@@ -186,7 +196,8 @@ function formatDuration(seconds: number): string {
               ></span>
               <span class="text-sm font-medium" style="color: var(--mnt-text-primary)">
                 {{ rule.source || rule.entity_type || 'Global' }}
-                <span v-if="rule.entity_id" style="color: var(--mnt-text-muted)">#{{ rule.entity_id }}</span>
+                <span v-if="rule.entity_key" style="color: var(--mnt-text-muted)">{{ rule.entity_key }}</span>
+                <span v-else-if="rule.entity_id" style="color: var(--mnt-text-muted)">#{{ rule.entity_id }}</span>
               </span>
               <span class="rounded px-1.5 py-0.5 text-xs" style="background: var(--mnt-bg-elevated); color: var(--mnt-text-muted)">
                 {{ formatDuration(rule.duration_seconds) }}

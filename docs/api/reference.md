@@ -537,7 +537,7 @@ All routes are open in every edition.
 | `POST` | `/api/v1/silence` | Create a silence rule |
 | `DELETE` | `/api/v1/silence/{id}` | Cancel a silence rule |
 
-- `POST` body: `duration_seconds` (required, above zero) and optional `entity_type`, `entity_id`, `source` and `reason`. All three filters empty silence everything; otherwise an alert must match every filter that is set. Answers `201` with the rule.
+- `POST` body: `duration_seconds` (required, above zero) and optional `entity_type`, `entity_id`, `entity_key`, `source` and `reason`. All filters empty silence everything; otherwise an alert must match every filter that is set. `entity_key` matches the alert's stable natural key (e.g. `compose:<project>/<service>`) and keeps matching after the entity's runtime object is recreated, unlike `entity_id`. Answers `201` with the rule.
 - The list answers `{ "rules": [...] }`. A rule has `id`, `entity_type`, `entity_id`, `source`, `reason`, `starts_at`, `duration_seconds`, `expires_at`, `is_active`, `cancelled_at` and `created_at`.
 - `DELETE` cancels the rule (`is_active` becomes `false`, the rule stays listed) and answers `204`, even for an unknown id.
 - Errors: `400 INVALID_BODY`, `400 VALIDATION_ERROR`.

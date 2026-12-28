@@ -17,6 +17,7 @@ export interface Alert {
   entity_type: string
   entity_id: string
   entity_name: string
+  entity_key?: string
   agent_id: string
   details?: Record<string, unknown>
   resolved_by_id?: string | null
@@ -81,6 +82,7 @@ export interface SilenceRule {
   id: string
   entity_type: string
   entity_id?: string | null
+  entity_key?: string
   source: string
   reason: string
   starts_at: string
@@ -95,6 +97,7 @@ export interface CreateSilenceRuleInput {
   duration_seconds: number
   entity_type?: string
   entity_id?: string
+  entity_key?: string
   source?: string
   reason?: string
 }

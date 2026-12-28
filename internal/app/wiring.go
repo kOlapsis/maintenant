@@ -869,6 +869,15 @@ func (a *App) wireAgentLifecycleAlerts() {
 
 // emitAlert pushes an event into the alert engine and the status page, and drops it once the app has stopped.
 func (a *App) emitAlert(evt alert.Event) {
+	// Container alerts carry a stable natural key (compose project/service, swarm
+	// service, k8s workload, container name) so silence rules can keep matching
+	// after the container is recreated with a new Docker SHA. The key is filled
+	// centrally here because every container-source event funnels through this.
+	if evt.EntityType == "container" && evt.EntityKey == "" && a.containerSvc != nil {
+		if c, err := a.containerSvc.GetContainer(context.Background(), evt.EntityID); err == nil && c != nil {
+			evt.EntityKey = c.StableEntityKey()
+		}
+	}
 	select {
 	case a.alertEngine.EventChannel() <- evt:
 	case <-a.stopped:
