@@ -151,6 +151,8 @@ func TestMigratePostgres_ConcurrentCatchUp(t *testing.T) {
 		"ALTER TABLE escalation_deliveries DROP COLUMN attempts, DROP COLUMN next_attempt_at, DROP COLUMN created_at", // 50
 		"ALTER TABLE version_pins DROP COLUMN container_name",                                                         // 51
 		"DROP TABLE mcp_oauth_client",                                                                                 // 52
+		"ALTER TABLE alerts DROP COLUMN entity_key",                                                                   // 53
+		"ALTER TABLE silence_rules DROP COLUMN entity_key",                                                             // 53
 	} {
 		_, err = db.ReadDB().Exec(undo)
 		require.NoError(t, err, undo)
