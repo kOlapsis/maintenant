@@ -512,6 +512,7 @@ func (h *AlertHandler) HandleCreateSilenceRule(w http.ResponseWriter, r *http.Re
 	var input struct {
 		EntityType      string  `json:"entity_type"`
 		EntityID        *string `json:"entity_id"`
+		EntityKey       string  `json:"entity_key"`
 		Source          string  `json:"source"`
 		Reason          string  `json:"reason"`
 		DurationSeconds int     `json:"duration_seconds"`
@@ -529,6 +530,7 @@ func (h *AlertHandler) HandleCreateSilenceRule(w http.ResponseWriter, r *http.Re
 	rule := &alert.SilenceRule{
 		EntityType:      input.EntityType,
 		EntityID:        input.EntityID,
+		EntityKey:       input.EntityKey,
 		Source:          input.Source,
 		Reason:          input.Reason,
 		StartsAt:        time.Now().UTC(),

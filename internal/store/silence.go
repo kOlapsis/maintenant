@@ -33,9 +33,9 @@ func (s *SilenceStoreImpl) InsertSilenceRule(ctx context.Context, rule *alert.Si
 		rule.CreatedAt = time.Now().UTC()
 	}
 	_, err := s.writer.Exec(ctx,
-		`INSERT INTO silence_rules (id, entity_type, entity_id, source, reason, starts_at, duration_seconds, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		rule.ID, NullableString(rule.EntityType), nullableStrPtr(rule.EntityID), NullableString(rule.Source),
+		`INSERT INTO silence_rules (id, entity_type, entity_id, entity_key, source, reason, starts_at, duration_seconds, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		rule.ID, NullableString(rule.EntityType), nullableStrPtr(rule.EntityID), NullableString(rule.EntityKey), NullableString(rule.Source),
 		NullableString(rule.Reason),
 		rule.StartsAt.Unix(), rule.DurationSeconds, rule.CreatedAt.Unix(),
 	)
@@ -46,7 +46,7 @@ func (s *SilenceStoreImpl) InsertSilenceRule(ctx context.Context, rule *alert.Si
 }
 
 func (s *SilenceStoreImpl) ListSilenceRules(ctx context.Context, activeOnly bool) ([]*alert.SilenceRule, error) {
-	query := `SELECT id, entity_type, entity_id, source, reason, starts_at, duration_seconds, cancelled_at, created_at
+	query := `SELECT id, entity_type, entity_id, entity_key, source, reason, starts_at, duration_seconds, cancelled_at, created_at
 		FROM silence_rules`
 
 	var args []interface{}
@@ -90,7 +90,7 @@ func (s *SilenceStoreImpl) CancelSilenceRule(ctx context.Context, id string) err
 
 func (s *SilenceStoreImpl) GetActiveSilenceRules(ctx context.Context) ([]*alert.SilenceRule, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, entity_type, entity_id, source, reason, starts_at, duration_seconds, cancelled_at, created_at
+		`SELECT id, entity_type, entity_id, entity_key, source, reason, starts_at, duration_seconds, cancelled_at, created_at
 		FROM silence_rules
 		WHERE cancelled_at IS NULL
 			AND (starts_at + duration_seconds) > ?`, time.Now().Unix())
@@ -119,11 +119,11 @@ func (s *SilenceStoreImpl) deleteEndedBefore(ctx context.Context, before time.Ti
 
 func scanSilenceRow(rows *sql.Rows) (*alert.SilenceRule, error) {
 	r := &alert.SilenceRule{}
-	var entityType, source, reason, entityID sql.NullString
+	var entityType, source, reason, entityID, entityKey sql.NullString
 	var startsAt, createdAt int64
 	var cancelledAt sql.NullInt64
 
-	err := rows.Scan(&r.ID, &entityType, &entityID, &source, &reason,
+	err := rows.Scan(&r.ID, &entityType, &entityID, &entityKey, &source, &reason,
 		&startsAt, &r.DurationSeconds, &cancelledAt, &createdAt)
 	if err != nil {
 		return nil, err
@@ -131,6 +131,9 @@ func scanSilenceRow(rows *sql.Rows) (*alert.SilenceRule, error) {
 
 	if entityType.Valid {
 		r.EntityType = entityType.String
+	}
+	if entityKey.Valid {
+		r.EntityKey = entityKey.String
 	}
 	if entityID.Valid {
 		v := entityID.String

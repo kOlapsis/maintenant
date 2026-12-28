@@ -121,18 +121,23 @@ const (
 
 // Event represents a unified alert event sent via Go channel from any monitoring service.
 type Event struct {
-	Source     string         // "container", "endpoint", "heartbeat", "certificate", "resource"
-	AlertType  string         // source-specific type
-	Severity   string         // "critical", "warning", "info"
-	IsRecover  bool           // true if this is a recovery event
-	Renotify   bool           // a reminder: refresh and notify a live alert again, even at the same severity
-	Message    string         // human-readable description
-	EntityType string         // "container", "endpoint", "heartbeat", "certificate"
-	EntityID   string         // UUID of the referenced entity in its source table
-	EntityName string         // display name
-	AgentID    string         // host the entity belongs to; empty means the local runtime
-	Details    map[string]any // source-specific metadata
-	Timestamp  time.Time      // when condition was detected
+	Source     string // "container", "endpoint", "heartbeat", "certificate", "resource"
+	AlertType  string // source-specific type
+	Severity   string // "critical", "warning", "info"
+	IsRecover  bool   // true if this is a recovery event
+	Renotify   bool   // a reminder: refresh and notify a live alert again, even at the same severity
+	Message    string // human-readable description
+	EntityType string // "container", "endpoint", "heartbeat", "certificate"
+	EntityID   string // UUID of the referenced entity in its source table
+	EntityName string // display name
+	// EntityKey is an optional natural key that survives recreation of the
+	// runtime object (e.g. compose:<project>/<service> instead of the Docker
+	// SHA-derived id), so silence rules can target the same app across
+	// container recreations. Empty when the source has no stable key.
+	EntityKey string         // stable natural key of the entity, see container.StableEntityKey
+	AgentID   string         // host the entity belongs to; empty means the local runtime
+	Details   map[string]any // source-specific metadata
+	Timestamp time.Time      // when condition was detected
 }
 
 // Alert represents a persisted alert record.
@@ -146,6 +151,7 @@ type Alert struct {
 	EntityType     string     `json:"entity_type"`
 	EntityID       string     `json:"entity_id"`
 	EntityName     string     `json:"entity_name"`
+	EntityKey      string     `json:"entity_key,omitempty"`
 	AgentID        string     `json:"agent_id"`
 	Details        string     `json:"details"`
 	ResolvedByID   *string    `json:"resolved_by_id"`
@@ -220,9 +226,14 @@ type NotificationDelivery struct {
 
 // SilenceRule represents a time-bounded notification suppression.
 type SilenceRule struct {
-	ID              string     `json:"id"`
-	EntityType      string     `json:"entity_type,omitempty"`
-	EntityID        *string    `json:"entity_id,omitempty"`
+	ID         string  `json:"id"`
+	EntityType string  `json:"entity_type,omitempty"`
+	EntityID   *string `json:"entity_id,omitempty"`
+	// EntityKey matches the alert event's stable natural key (alert.Event.EntityKey)
+	// instead of the volatile entity_id, so the rule keeps covering the entity
+	// after its runtime object is recreated (docker compose up --force-recreate,
+	// swarm task replacement, ...).
+	EntityKey       string     `json:"entity_key,omitempty"`
 	Source          string     `json:"source,omitempty"`
 	Reason          string     `json:"reason,omitempty"`
 	StartsAt        time.Time  `json:"starts_at"`

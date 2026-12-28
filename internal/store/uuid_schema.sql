@@ -407,7 +407,8 @@ CREATE TABLE alerts (
     acknowledged_at BIGINT,
     acknowledged_by TEXT,
     escalated_at  BIGINT,
-    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'
+    agent_id      TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    entity_key    TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX idx_alerts_status ON alerts(status);
 CREATE INDEX idx_alerts_source_severity ON alerts(source, severity);
@@ -450,6 +451,7 @@ CREATE TABLE silence_rules (
     id            TEXT PRIMARY KEY NOT NULL,
     entity_type   TEXT,
     entity_id     TEXT,
+    entity_key    TEXT,
     source        TEXT,
     reason        TEXT,
     starts_at     BIGINT NOT NULL DEFAULT 0,

@@ -31,7 +31,7 @@ func NewAlertStore(d *DB) *AlertStoreImpl {
 const alertColumns = `id, source, alert_type, severity, status, message,
 	entity_type, entity_id, entity_name, details,
 	resolved_by_id, fired_at, resolved_at,
-	acknowledged_at, acknowledged_by, escalated_at, created_at, agent_id`
+	acknowledged_at, acknowledged_by, escalated_at, created_at, agent_id, entity_key`
 
 func (s *AlertStoreImpl) InsertAlert(ctx context.Context, a *alert.Alert) (string, error) {
 	a.ID = uid.New()
@@ -42,12 +42,12 @@ func (s *AlertStoreImpl) InsertAlert(ctx context.Context, a *alert.Alert) (strin
 	_, err := s.writer.Exec(ctx,
 		`INSERT INTO alerts (id, source, alert_type, severity, status, message,
 			entity_type, entity_id, entity_name, details,
-			resolved_by_id, fired_at, resolved_at, created_at, agent_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			resolved_by_id, fired_at, resolved_at, created_at, agent_id, entity_key)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Source, a.AlertType, a.Severity, a.Status, a.Message,
 		a.EntityType, a.EntityID, a.EntityName, a.Details,
 		nullableStrPtr(a.ResolvedByID), a.FiredAt.Unix(), nullableTime(a.ResolvedAt), a.CreatedAt.Unix(),
-		a.AgentID,
+		a.AgentID, a.EntityKey,
 	)
 	if err != nil {
 		return "", fmt.Errorf("insert alert: %w", err)
@@ -218,7 +218,7 @@ func scanAlertFromRow(scanner rowScanner) (*alert.Alert, error) {
 		&a.ID, &a.Source, &a.AlertType, &a.Severity, &a.Status, &a.Message,
 		&a.EntityType, &a.EntityID, &a.EntityName, &details,
 		&resolvedByID, &firedAt, &resolvedAt,
-		&acknowledgedAt, &acknowledgedBy, &escalatedAt, &createdAt, &a.AgentID,
+		&acknowledgedAt, &acknowledgedBy, &escalatedAt, &createdAt, &a.AgentID, &a.EntityKey,
 	)
 	if err != nil {
 		return nil, err

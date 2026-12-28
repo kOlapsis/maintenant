@@ -10,6 +10,7 @@ import { createSilenceRule, type CreateSilenceRuleInput } from '@/services/alert
 const props = defineProps<{
   entityType?: string
   entityId?: string
+  entityKey?: string
   source?: string
 }>()
 
@@ -36,7 +37,12 @@ async function silence(durationSeconds: number) {
   try {
     const data: CreateSilenceRuleInput = { duration_seconds: durationSeconds }
     if (props.entityType) data.entity_type = props.entityType
-    if (props.entityId) data.entity_id = props.entityId
+    // Prefer the stable key when present: it keeps matching after the
+    // container is recreated with a new id (compose up --force-recreate),
+    // whereas entity_id alone would stop matching. A rule matches only when
+    // every filter it carries matches, so the two are mutually exclusive.
+    if (props.entityKey) data.entity_key = props.entityKey
+    else if (props.entityId) data.entity_id = props.entityId
     if (props.source) data.source = props.source
     if (reason.value) data.reason = reason.value
     await createSilenceRule(data)
